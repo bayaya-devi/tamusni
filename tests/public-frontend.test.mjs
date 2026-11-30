@@ -265,6 +265,16 @@ test('back-to-top resets the document scrolling element directly',async()=>{
   assert.match(source,/topButton\?\.addEventListener\('click',returnToTop\)/);
 });
 
+test('hero carousel derives a stable rail height instead of clipping long slides',async()=>{
+  const source=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../Site web/frontend.js',import.meta.url),'utf8'));
+  const css=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../Site web/frontend.css',import.meta.url),'utf8'));
+  assert.match(source,/function syncHeroHeight\(\)/);
+  assert.match(source,/heroRail\.style\.setProperty\('--hero-slide-height'/);
+  assert.match(source,/new ResizeObserver\(syncHeroHeight\)/);
+  assert.match(css,/\.hero-section\{--hero-base-height:clamp\(580px,72svh,650px\);min-height:max\(var\(--hero-base-height\),var\(--hero-slide-height,0px\)\)\}/);
+  assert.match(css,/\.hero-slide\.is-current\{position:relative;inset:auto\}/);
+});
+
 test('content interactions use lifetime-unique views and unique like keys',async()=>{
   const source=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../functions/api/content/[slug].js',import.meta.url),'utf8'));
   assert.match(source,/INSERT OR IGNORE INTO content_unique_views/);
