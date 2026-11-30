@@ -44,13 +44,14 @@ test('public content lists use safe localized translations and include all edito
   const statement=statements.find(item=>item.sql.startsWith('SELECT c.id,c.slug,c.type'));
   assert.ok(statement);
   assert.match(statement.sql,/content_translations_extra t ON t\.content_id=c\.id AND t\.locale=\?/);
+  assert.match(statement.sql,/COALESCE\(c\.editorial_format,c\.type\) AS editorial_format/);
   assert.match(statement.sql,/COALESCE\(t\.title,c\.title\) AS title/);
   assert.match(statement.sql,/c\.type = \?/);
   assert.equal(statement.values[0],'es');
   assert.ok(statement.values.includes('brief'));
 });
 
-const sample = {id:'content-1',slug:'essai-source',type:'article',title:'Une actualité vérifiée',excerpt:'Un résumé sourcé.',body:'Un contenu sourcé.',summary:'',category:'Intelligence',author_name:'Rédigé par IA',cover_url:'/images/editorial-ai-space.svg',published_at:'2026-10-06T12:00:00.000Z',views:10,likes:2};
+const sample = {id:'content-1',slug:'essai-source',type:'article',editorial_format:'focus',title:'Une actualité vérifiée',excerpt:'Un résumé sourcé.',body:'Un contenu sourcé.',summary:'',category:'Intelligence',author_name:'Rédigé par IA',cover_url:'/images/editorial-ai-space.svg',published_at:'2026-10-06T12:00:00.000Z',views:10,likes:2};
 function context(path) {
   const db = {prepare(sql) { return { bind(...values) { return {
     async first() {
@@ -152,6 +153,8 @@ test('article cites its actual source and escapes user-facing text',async()=>{
   assert.match(html,/Source officielle/);
   assert.match(html,/https:\/\/example\.org\/article/);
   assert.match(html,/Une actualité vérifiée/);
+  assert.match(html,/content-format--focus/);
+  assert.match(html,/>Focus<\/span>/);
   assert.match(html,/class="article-actions/);
   assert.match(html,/application\/ld\+json/);
   assert.match(html,/"@type":"Article"/);
@@ -164,6 +167,32 @@ test('institutional pages and localized 404 are rendered by the shared shell',as
   const missing=await publicResponse(context('/fr/introuvable/'),'fr','introuvable/');
   assert.equal(missing.status,404);
   assert.match(await missing.text(),/noindex,follow/);
+});
+
+test('footer keeps Contact but does not expose the contact email outside the contact page', async()=>{
+  const home = await publicResponse(context('/fr/'),'fr','');
+  const homeHtml = await home.text();
+  assert.match(homeHtml,/href="\/fr\/contact\/"/);
+  assert.doesNotMatch(homeHtml,/mailto:aetbconseil@gmail\.com/);
+
+  const contact = await publicResponse(context('/fr/contact/'),'fr','contact/');
+  const contactHtml = await contact.text();
+  assert.match(contactHtml,/class="direct-email" href="#contact-email"/);
+  const client = await import('node:fs/promises').then(fs=>fs.readFile(new URL('../Site web/frontend.js',import.meta.url),'utf8'));
+  assert.match(client,/link\.href=`mailto:\$\{address\}\?subject=/);
+  assert.match(client,/link\.textContent=address/);
+});
+
+test('business entry actions are accessible premium CTAs', async()=>{
+  const response = await publicResponse(context('/fr/business/'),'fr','business/');
+  const html = await response.text();
+  assert.match(html,/class="business-cta business-cta--primary"/);
+  assert.match(html,/Créer mon compte/);
+  assert.match(html,/class="business-cta business-cta--secondary"/);
+  assert.match(html,/J’ai déjà un compte/);
+  const css = await import('node:fs/promises').then(fs=>fs.readFile(new URL('../Site web/business.css',import.meta.url),'utf8'));
+  assert.match(css,/\.business-cta\{[^}]*display:inline-flex[^}]*align-items:center[^}]*justify-content:center/s);
+  assert.match(css,/\.business-cta:focus-visible/);
 });
 
 test('rubric search is scoped to its category',async()=>{

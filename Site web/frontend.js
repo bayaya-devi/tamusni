@@ -1,6 +1,11 @@
 (() => {
   const root = document.documentElement;
   const locale = document.body.dataset.locale || 'fr';
+  document.querySelectorAll('.direct-email[data-email-local][data-email-domain]').forEach(link=>{
+    const address=`${link.dataset.emailLocal}@${link.dataset.emailDomain}`;
+    link.href=`mailto:${address}?subject=${encodeURIComponent(link.dataset.emailSubject||'TAMUSNI')}`;
+    link.textContent=address;
+  });
   document.querySelectorAll('input[type="password"][minlength="12"]').forEach(input=>input.setAttribute('minlength','6'));
   const text = {
     fr:{working:'Traitement…',done:'Demande enregistrée.',error:'Une erreur est survenue.',confirm:'Supprimer définitivement ce compte ?',copied:'Lien copié.',login:'Connectez-vous pour enregistrer cet article.',pause:'Mettre en pause',play:'Reprendre',show:'Afficher le mot de passe',hide:'Masquer le mot de passe'},

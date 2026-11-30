@@ -2,6 +2,7 @@ export const LOCALES = ["fr", "en", "ar", "es", "pt"];
 export const START_DATE = "2026-10-01";
 export const ACTIVE_CATEGORIES = ["Intelligence", "Innovation", "Robotique", "Cybersécurité", "Espace"];
 export const EDITORIAL_SCORE_FIELDS = ["importance", "reliability", "potentialImpact", "publicInterest", "tamusniRelevance"];
+export const EDITORIAL_FORMATS = ["brief", "article", "flash", "focus", "vision", "rencontre"];
 export const PUBLIC_AUTHOR = "TAMUSNI IA";
 
 const forbiddenHosts = new Set(["localhost", "0.0.0.0", "127.0.0.1", "::1", "metadata.google.internal"]);
@@ -214,32 +215,40 @@ export function normalizeEditorialScore(score) {
   return normalized;
 }
 
-export function editorialScoreIssues(score, type = "article") {
+export function editorialScoreIssues(score, format = "article") {
   const normalized = normalizeEditorialScore(score);
   if (!normalized) return ["invalid_editorial_score"];
   const issues = [];
   if (normalized.reason.length < 30) issues.push("editorial_score_reason_too_short");
-  const minimum = type === "brief" || type === "auto" ? 30 : 38;
+  const minimum = ["brief", "flash", "auto"].includes(format) ? 30 : 38;
   if (normalized.total < minimum) issues.push(normalized.total < 20 ? "editorial_score_ignore" : normalized.total < 30 ? "editorial_score_monitor" : "editorial_score_below_article_threshold");
   return issues;
 }
 
-export function selectEditorialFormat(score, articleMaterialSufficient) {
+export function selectEditorialFormat(score, articleMaterialSufficient, requestedFormat = "") {
   if (!Number.isInteger(score) || score < 30 || score > 50) return null;
-  if (score <= 37) return "brief";
-  if (articleMaterialSufficient === true) return "article";
-  return score <= 43 ? "brief" : null;
+  if (score <= 33) return "brief";
+  // Flash is reserved for an urgent, verified development. A compact brief
+  // remains valid at this score when the source material is not urgent.
+  if (score <= 37) return requestedFormat === "brief" ? "brief" : "flash";
+  if (articleMaterialSufficient !== true) return score <= 43 ? "brief" : null;
+  if (score <= 40) return "article";
+  if (score <= 43) return requestedFormat === "focus" ? "focus" : "article";
+  // Priority coverage can be an explanatory article or a major Focus. Vision
+  // and Rencontre require an explicitly documented editorial purpose.
+  return EDITORIAL_FORMATS.includes(requestedFormat) && !["brief", "flash"].includes(requestedFormat) ? requestedFormat : "focus";
 }
 
-export function publicationQualityIssues(publication, type = "article") {
+export function publicationQualityIssues(publication, format = "article") {
   const issues = [];
   if (!publication || typeof publication !== "object") return ["missing_publication"];
-  const contentType = publication.contentType || type;
+  const contentType = publication.contentType || format;
+  if (!EDITORIAL_FORMATS.includes(contentType)) issues.push("invalid_editorial_format");
   if (!publication.factSheet || typeof publication.factSheet.event !== "string" || publication.factSheet.event.trim().length < 20) issues.push("incomplete_fact_sheet");
-  if (!Array.isArray(publication.factSheet?.claims) || publication.factSheet.claims.length < (contentType === "brief" ? 1 : 2)) issues.push("insufficient_claims");
+  if (!Array.isArray(publication.factSheet?.claims) || publication.factSheet.claims.length < (["brief", "flash"].includes(contentType) ? 1 : 2)) issues.push("insufficient_claims");
   if (publication.factSheet?.claims?.some(claim => typeof claim !== "object" || !plainText(claim.claim, 500) || !Array.isArray(claim.sourceIds) || !claim.sourceIds.length)) issues.push("uncited_claim");
   if (!Array.isArray(publication.sources) || publication.sources.length < 1) issues.push("missing_source");
-  const minimumBody = contentType === "brief" ? 350 : 1200;
+  const minimumBody = ["brief", "flash"].includes(contentType) ? 350 : 1200;
   for (const locale of LOCALES) {
     const entry = publication.translations?.[locale];
     if (!entry) { issues.push(`missing_${locale}`); continue; }

@@ -52,7 +52,7 @@ function Invoke-AgentApi([hashtable]$Config, [string]$Path, [object]$Body) {
 }
 
 function Send-Heartbeat([hashtable]$Config, [string]$Status, [string]$Detail = '', [string]$LastJobId = '') {
-  Invoke-AgentApi $Config '/local-agent/heartbeat' @{ agentId = $AgentId; version = $AgentVersion; status = $Status; detail = $Detail; lastJobId = $LastJobId; capabilities = @{ codex = $true; mode = 'read_only_editorial_brief' } } | Out-Null
+  Invoke-AgentApi $Config '/local-agent/heartbeat' @{ agentId = $AgentId; version = $AgentVersion; status = $Status; detail = $Detail; lastJobId = $LastJobId; capabilities = @{ codex = $true; mode = 'source_backed_editorial_formats' } } | Out-Null
 }
 
 $config = $null
@@ -65,7 +65,7 @@ try {
   if ($null -eq $claim) { exit 0 }
   Send-Heartbeat $config 'busy' "processing $($claim.idempotencyKey)" $claim.id
   $context = @{ job = $claimResponse.job; candidates = $claimResponse.candidates; approvedSourceHosts = $claimResponse.approvedSourceHosts; policy = $claimResponse.policy } | ConvertTo-Json -Depth 16 -Compress
-  $prompt = "You are the local TAMUSNI editorial recovery agent. Produce one factual, source-backed BRIEF only. Research may use only HTTPS pages whose host is listed in approvedSourceHosts. Use the candidate list when it offers a suitable current subject. Do not invent a fact, date, quote, number, product, person, source, or translation. Do not use a placeholder. Return only JSON matching the supplied schema. Every claim must cite a source id. Write five complete translations: fr, en, ar, es, pt. Each body must contain 350 to 1,100 characters. No image is required. The five editorialScore values must be conservative but their sum must be at least 30; only select a candidate that can honestly meet that threshold. Do not edit any file or publish anything yourself. CONTEXT: $context"
+  $prompt = "You are the local TAMUSNI editorial recovery agent. Produce one factual, source-backed editorial item. Research may use only HTTPS pages whose host is listed in approvedSourceHosts. Use the candidate list when it offers a suitable current subject. Do not invent a fact, date, quote, number, product, person, source, or translation. Do not use a placeholder. Return only JSON matching the supplied schema. Every claim must cite a source id. Write five complete translations: fr, en, ar, es, pt. Choose contentType honestly: score 30–33 brief; 34–37 flash; 38–40 article only with enough verified context, otherwise brief; 41–43 focus only with enough verified context, otherwise article; 44–50 focus by default, vision only for evidence-backed prospective analysis, rencontre only for a real documented interview or organization exchange. A brief or flash body is 350–1,100 characters; every other format is 1,250–2,400 characters. Set articleMaterialSufficient accordingly. No image is required. The five editorialScore values must be conservative and their sum must be at least 30. Do not edit any file or publish anything yourself. CONTEXT: $context"
   $output = Join-Path $env:TEMP ("tamusni-local-publication-" + [guid]::NewGuid().ToString() + '.json')
   try {
     # Deliver the generated context through stdin. This avoids PowerShell

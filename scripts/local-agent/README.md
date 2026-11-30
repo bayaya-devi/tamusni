@@ -3,7 +3,7 @@
 The Cloudflare editorial worker is the permanent scheduler and D1 is the source
 of truth. This Windows agent is a deliberately limited recovery worker: it can
 only claim the oldest due editorial job, ask the already authenticated local
-Codex CLI to prepare one source-backed brief, and submit that result to the
+Codex CLI to prepare one source-backed editorial format, and submit that result to the
 editorial worker for server-side validation and publication.
 
 It has no D1 credentials, no admin session, no payment access and no generic

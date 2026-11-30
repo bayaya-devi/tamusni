@@ -102,15 +102,40 @@ test("detects related titles without treating separate stories as identical", ()
   assert.ok(titleSimilarity("NASA confirms a new lunar mission schedule", "Cybersecurity agency publishes browser guidance") < .2);
 });
 
-test("classifies eligible subjects from score and evidence depth", () => {
+test("keeps editorial formats distinct according to score, urgency and evidence", () => {
   assert.equal(selectEditorialFormat(26, true), null);
-  assert.equal(selectEditorialFormat(34, false), "brief");
+  assert.equal(selectEditorialFormat(31, false), "brief");
+  assert.equal(selectEditorialFormat(34, false), "flash");
+  assert.equal(selectEditorialFormat(34, false, "brief"), "brief");
+  assert.equal(selectEditorialFormat(39, true), "article");
   assert.equal(selectEditorialFormat(42, true), "article");
+  assert.equal(selectEditorialFormat(42, true, "focus"), "focus");
   assert.equal(selectEditorialFormat(42, false), "brief");
-  assert.equal(selectEditorialFormat(47, true), "article");
+  assert.equal(selectEditorialFormat(47, true), "focus");
+  assert.equal(selectEditorialFormat(47, true, "vision"), "vision");
+  assert.equal(selectEditorialFormat(47, true, "rencontre"), "rencontre");
   assert.equal(selectEditorialFormat(47, false), null);
   const score = { importance: 7, reliability: 7, potentialImpact: 6, publicInterest: 7, tamusniRelevance: 7, reason: "The official source documents a recent and relevant development with clear public impact." };
   assert.deepEqual(editorialScoreIssues(score, "auto"), []);
+});
+
+test("keeps brief, article, flash and focus quality rules distinct", () => {
+  const makePublication = (contentType, body, claims) => ({
+    contentType,
+    factSheet: { event: "A sufficiently described verified event with a clear technology context", claims },
+    sources: [{ id: "S1", label: "Official release", url: "https://example.org/release" }],
+    translations: Object.fromEntries(["fr", "en", "ar", "es", "pt"].map(locale => [locale, {
+      title: "A sufficiently precise factual technology headline",
+      excerpt: "A clear summary with enough context for a reader to understand the main verified development.",
+      body
+    }]))
+  });
+  const oneClaim = [{ claim: "A verified factual claim", sourceIds: ["S1"] }];
+  const twoClaims = [...oneClaim, { claim: "A second verified factual claim", sourceIds: ["S1"] }];
+  assert.deepEqual(publicationQualityIssues(makePublication("brief", "A compact verified update. ".repeat(18), oneClaim), "brief"), []);
+  assert.deepEqual(publicationQualityIssues(makePublication("flash", "A compact urgent verified update. ".repeat(16), oneClaim), "flash"), []);
+  assert.deepEqual(publicationQualityIssues(makePublication("article", "A detailed verified explanation with context. ".repeat(42), twoClaims), "article"), []);
+  assert.deepEqual(publicationQualityIssues(makePublication("focus", "A detailed verified focus with context and consequences. ".repeat(38), twoClaims), "focus"), []);
 });
 
 test("detects the same event under a differently worded title but keeps unrelated stories", () => {
