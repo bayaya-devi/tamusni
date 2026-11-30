@@ -248,8 +248,11 @@ test('the shared client exposes only the official social accounts',async()=>{
 });
 
 test('shared navigation keeps native links deterministic and preserves article identity across languages',async()=>{
+  const layout=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../functions/_lib/public-frontend.js',import.meta.url),'utf8'));
   const source=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../Site web/frontend.js',import.meta.url),'utf8'));
   const css=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../Site web/frontend.css',import.meta.url),'utf8'));
+  assert.match(layout,/\/frontend\.css\?v=11/);
+  assert.match(layout,/\/frontend\.js\?v=17/);
   assert.doesNotMatch(source,/document\.addEventListener\('click',event=>/);
   assert.doesNotMatch(source,/navigationTimer/);
   assert.match(source,/location\.assign\(next\.href\)/);
