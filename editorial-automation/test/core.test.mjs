@@ -111,12 +111,23 @@ test("keeps editorial formats distinct according to score, urgency and evidence"
   assert.equal(selectEditorialFormat(42, true), "article");
   assert.equal(selectEditorialFormat(42, true, "focus"), "focus");
   assert.equal(selectEditorialFormat(42, false), "brief");
-  assert.equal(selectEditorialFormat(47, true), "focus");
+  assert.equal(selectEditorialFormat(47, true), "article");
+  assert.equal(selectEditorialFormat(47, true, "article"), "article");
   assert.equal(selectEditorialFormat(47, true, "vision"), "vision");
   assert.equal(selectEditorialFormat(47, true, "rencontre"), "rencontre");
   assert.equal(selectEditorialFormat(47, false), null);
   const score = { importance: 7, reliability: 7, potentialImpact: 6, publicInterest: 7, tamusniRelevance: 7, reason: "The official source documents a recent and relevant development with clear public impact." };
   assert.deepEqual(editorialScoreIssues(score, "auto"), []);
+});
+
+test("dry-runs recent editorial profiles without imposing a quota", () => {
+  // These representative evidence profiles prove that format follows evidence,
+  // never the position in a publication cycle.
+  assert.equal(selectEditorialFormat(32, false, "brief"), "brief");
+  assert.equal(selectEditorialFormat(39, true, "article"), "article");
+  assert.equal(selectEditorialFormat(42, true, "focus"), "focus");
+  assert.equal(selectEditorialFormat(42, true, "article"), "article");
+  assert.equal(selectEditorialFormat(42, false, "focus"), "brief");
 });
 
 test("keeps brief, article, flash and focus quality rules distinct", () => {
@@ -132,10 +143,11 @@ test("keeps brief, article, flash and focus quality rules distinct", () => {
   });
   const oneClaim = [{ claim: "A verified factual claim", sourceIds: ["S1"] }];
   const twoClaims = [...oneClaim, { claim: "A second verified factual claim", sourceIds: ["S1"] }];
+  const threeClaims = [...twoClaims, { claim: "A third verified factual claim", sourceIds: ["S1"] }];
   assert.deepEqual(publicationQualityIssues(makePublication("brief", "A compact verified update. ".repeat(18), oneClaim), "brief"), []);
   assert.deepEqual(publicationQualityIssues(makePublication("flash", "A compact urgent verified update. ".repeat(16), oneClaim), "flash"), []);
   assert.deepEqual(publicationQualityIssues(makePublication("article", "A detailed verified explanation with context. ".repeat(42), twoClaims), "article"), []);
-  assert.deepEqual(publicationQualityIssues(makePublication("focus", "A detailed verified focus with context and consequences. ".repeat(38), twoClaims), "focus"), []);
+  assert.deepEqual(publicationQualityIssues(makePublication("focus", "A detailed verified focus with context and consequences. ".repeat(38), threeClaims), "focus"), []);
 });
 
 test("detects the same event under a differently worded title but keeps unrelated stories", () => {
@@ -176,7 +188,7 @@ test("accepts a source-backed brief without forcing an illustration", () => {
   };
   assert.deepEqual(publicationQualityIssues(publication, "brief"), []);
   assert.equal(isCompletePublication(publication, "brief"), true);
-  const focus = { ...publication, contentType: "focus", factSheet: { ...publication.factSheet, claims: [...publication.factSheet.claims, { claim: "The source describes its institutional context.", sourceIds: ["S1"] }] }, translations: Object.fromEntries(Object.entries(publication.translations).map(([locale, text]) => [locale, { ...text, body: "A verified focus paragraph with context. ".repeat(40) }])) };
+  const focus = { ...publication, contentType: "focus", factSheet: { ...publication.factSheet, claims: [...publication.factSheet.claims, { claim: "The source describes its institutional context.", sourceIds: ["S1"] }, { claim: "The source sets out a verified consequence for readers.", sourceIds: ["S1"] }] }, translations: Object.fromEntries(Object.entries(publication.translations).map(([locale, text]) => [locale, { ...text, body: "A verified focus paragraph with context. ".repeat(40) }])) };
   assert.deepEqual(publicationQualityIssues(focus, "focus"), []);
 });
 

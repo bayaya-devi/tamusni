@@ -14,12 +14,6 @@ const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
 // bounded leaves enough time for the durable lease and lets a failed deadline
 // retry instead of being stranded by an overlong batch.
 const MAX_AI_ATTEMPTS = 4;
-const MAX_FOCUS_ATTEMPTS = 3;
-const FOCUS_LIBRARY = [
-  { category: "Innovation", publisher: "Commission européenne", title: "Commission launches RAISE pledging initiative to boost AI support for researchers across Europe", url: "https://ec.europa.eu/commission/presscorner/detail/en/ip_26_2175", sourceTier: 3, focus: true },
-  { category: "Robotique", publisher: "MIT News", title: "Planning system ensures a robot’s flight path will remain collision-free", url: "https://news.mit.edu/2026/planning-system-ensures-robots-flight-path-will-remain-collision-free-1007", sourceTier: 4, focus: true },
-  { category: "Espace", publisher: "NASA", title: "NASA Awards Contract to Develop 5G Communications for Moon", url: "https://www.nasa.gov/news-release/nasa-awards-contract-to-develop-5g-communications-for-moon/", sourceTier: 1, focus: true }
-];
 const jsonResponse = (data, status = 200) => Response.json(data, { status, headers: { "Cache-Control": "no-store" } });
 const nowIso = () => new Date().toISOString();
 const cloudQuotaError = value => /(?:daily free allocation|used up your daily free allocation|AI_QUOTA_EXHAUSTED|\b4006\b)/i.test(String(value || ""));
@@ -111,14 +105,8 @@ async function feedCandidates(env, run, categories) {
       if (!duplicate) collected.push(candidate);
     }
   }
-  const fallbacks = focusCandidates(categories).filter(candidate => !knownUrls.has(candidate.url) && !collected.some(existing => existing.url === candidate.url) && !recent.results?.some(item => isEditorialDuplicate(candidate, item)));
-  for (const candidate of fallbacks) {
-    statements.push(env.DB.prepare("INSERT OR IGNORE INTO editorial_candidates(id,run_id,category,title,url,publisher,published_at,source_tier,rejection_reason,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(), run.id, candidate.category, candidate.title, candidate.url, candidate.publisher, null, candidate.sourceTier, null, nowIso()));
-    collected.push(candidate);
-  }
   if (statements.length) await env.DB.batch(statements);
   await log(env, run.id, "CANDIDATES_FOUND", String(collected.length));
-  if (fallbacks.length) await log(env, run.id, "FOCUS_FALLBACK_CANDIDATES", String(fallbacks.length));
   await log(env, run.id, "DUPLICATES_REMOVED", String(outcomes.reduce((sum, outcome) => sum + outcome.entries.length, 0) - collected.length));
   return rankCandidates(collected, categories.filter(entry => !entry.completed_at).map(entry => entry.category));
 }
@@ -157,15 +145,10 @@ function editorialShortlist(candidates, categories) {
   return result;
 }
 
-function focusCandidates(categories) {
-  const pending = new Set(categories.filter(entry => !entry.completed_at).map(entry => entry.category));
-  return FOCUS_LIBRARY.filter(candidate => pending.has(candidate.category));
-}
-
 function publicationPrompt(candidate, bundle, type) {
   const lengthRule = type === "auto"
-    ? "First score the subject from evidence, then assess whether it contains enough verified substance for explained coverage. Choose the editorial format from the evidence, never to balance a quota: 30–33 = brief; 34–37 = flash only for urgent verified news, otherwise brief; 38–40 = article when context is substantiated, otherwise brief; 41–43 = article or focus when the evidence supports depth, otherwise brief; 44–50 = priority article or major focus, with vision only for evidence-backed prospective analysis and rencontre only for a documented interview or organization exchange. Below 30 = reject. Briefs and flashes are compact; other formats are structured long-form. Return articleMaterialSufficient as a boolean and one allowed contentType. Do not inflate the score or pad content."
-    : type === "focus" ? "This is a documented TAMUSNI FOCUS fallback, used only when current candidates have failed. Explain the verified significance, context and consequences of the company, invention, program or historical subject without pretending it is breaking news. Write 240–420 words in coherent short paragraphs and return contentType as focus."
+    ? "First score the subject from evidence, then assess whether it contains enough verified substance for explained coverage. Use the full scale: do not default credible primary-source reporting to 6 or 7 when its verified importance, impact or TAMUSNI relevance is demonstrably higher. An official primary record with several supported facts, mechanism/context and consequences can be sufficient for an Article even when only one publisher is available. Choose the editorial format from the evidence, never to balance a quota: 30–33 = brief; 34–37 = flash only for urgent verified news, otherwise brief; 38–40 = article when context is substantiated, otherwise brief; 41–43 = article or Focus when the evidence supports a strategic multi-aspect analysis, otherwise brief; 44–50 = priority Article or major Focus, with Vision only for evidence-backed prospective analysis and Rencontre only for a documented interview or organization exchange. Below 30 = reject. Briefs and flashes are compact; other formats are structured long-form. Return articleMaterialSufficient as a boolean and one allowed contentType. Do not inflate the score or pad content."
+    : type === "focus" ? "This is a documented TAMUSNI Focus on a verified strategic technology subject. Explain its significance, context and consequences without pretending it is breaking news. Use Focus only if the supplied evidence supports at least three cited factual claims and a genuinely multi-aspect analysis. Write 240–420 words in coherent short paragraphs and return contentType as focus."
     : type === "brief" ? "French body: one concise paragraph, 90 to 150 words." : "French body: 240 to 420 words in coherent short paragraphs.";
   const metadata = bundle.map(source => `${source.id}: publisher=${source.publisher}; title=${source.title}; url=${source.url}; publishedAt=${source.publishedAt || "unknown"}`).join("\n");
   const documents = bundle.map(source => sourceDigest(source.text, source.id)).join("\n\n");
@@ -175,7 +158,7 @@ function publicationPrompt(candidate, bundle, type) {
     `The source-feed category is ${candidate.category}; use it as a guide, but choose the dominant TAMUSNI category from Intelligence, Innovation, Robotique, Cybersécurité, Espace. Format=${type}. ${lengthRule}`,
     "Create one validated factual basis with at least two distinct cited claims unless the compact brief/flash has one fully cited claim, then natural French, English, Modern Standard Arabic, Spanish and Portuguese versions with identical claims, numbers, dates and uncertainty. No markdown. Every title must be 20–180 characters, every excerpt 60–420 characters, and every article, focus, vision or rencontre body must contain 1,250–2,400 characters in coherent paragraphs. A brief or flash body must contain 350–1,100 characters. Use paragraph breaks in body strings. Do not leave any translation shorter than the French version.",
     "Create a precise English imagePrompt for a premium realistic editorial illustration that depicts the specific technology or scientific concept. It must contain no text, logo, real named person, fabricated product, fabricated event or documentary claim. It must show no human, face, animal, animal face, statue, bust, figurative sculpture, idol, nudity, alcohol, gambling, religious symbol or gratuitous violence. Prefer non-figurative technology, infrastructure, architecture, scientific instruments, satellite hardware, abstract interfaces or non-humanoid machines relevant to the sourced subject.",
-    "Score the topic conservatively from the supplied evidence only, using five integer criteria from 0 to 10: importance, reliability, potentialImpact, publicInterest and tamusniRelevance. Explain the score without inventing evidence. Scores 0-19 are ignored, 20-29 monitored, 30-37 qualify as FLASH, 38-43 as potential FOCUS and 44-50 as editorial priority.",
+    "Score the topic from the supplied evidence only, using five integer criteria from 0 to 10: importance, reliability, potentialImpact, publicInterest and tamusniRelevance. Explain the score without inventing evidence. Use the full scale honestly: primary-source reliability may be 8–10; a well-documented technology, scientific, security or infrastructure development with meaningful consequences may score 38+ when the evidence supports it. Scores 0-19 are ignored, 20-29 monitored, 30-37 qualify as compact coverage, 38-43 as explained coverage, and 44-50 as editorial priority.",
     "Return JSON only: {reject:boolean,reason?:string,category:'Intelligence'|'Innovation'|'Robotique'|'Cybersécurité'|'Espace',contentType:'brief'|'article'|'flash'|'focus'|'vision'|'rencontre',articleMaterialSufficient:boolean,editorialScore:{importance:number,reliability:number,potentialImpact:number,publicInterest:number,tamusniRelevance:number,reason:string},factSheet:{event:string,claims:[{claim:string,sourceIds:string[],status:'confirmed'|'attributed'}],dates:string[],figures:string[],excludedUnverified:string[]},sources:[{id:string}],imagePrompt?:string,translations:{fr:{title:string,excerpt:string,summary:string,body:string},en:{title:string,excerpt:string,summary:string,body:string},ar:{title:string,excerpt:string,summary:string,body:string},es:{title:string,excerpt:string,summary:string,body:string},pt:{title:string,excerpt:string,summary:string,body:string}}}. Choose the format from evidence and editorial purpose: brief for a compact verified update, flash for urgent high-importance news, article for explained context, focus for a major deep-dive, vision only for evidence-backed prospective analysis, rencontre only for a real documented interview or organization exchange. Never select a format merely to balance a quota.",
     `DISCOVERY_TITLE=${candidate.title}\nSOURCE_METADATA\n${metadata}`,
     documents
@@ -388,17 +371,16 @@ async function prepare(env, date = new Date(), force = false) {
       return { skipped: "awaiting_publication", runId: run.id };
     }
     const candidates = await feedCandidates(env, run, categories);
-    const currentShortlist = editorialShortlist(candidates.filter(candidate => !candidate.focus), categories);
-    const focusShortlist = editorialShortlist(candidates.filter(candidate => candidate.focus), categories).slice(0, MAX_FOCUS_ATTEMPTS);
-    // A documented fallback comes first while catching up: it has already
-    // passed source selection and avoids letting a slow generative attempt
-    // strand an overdue publication before it can be recovered.
-    for (const candidate of [...focusShortlist, ...currentShortlist]) {
+    const currentShortlist = editorialShortlist(candidates, categories);
+    // Every candidate comes from a live, dated source feed. The model may
+    // select a Focus only when the source material warrants one; an old static
+    // fallback must never manufacture an editorial priority.
+    for (const candidate of currentShortlist) {
       await log(env, run.id, "TOPIC_SELECTED", `${candidate.category}: ${candidate.title}`);
       try {
         await log(env, run.id, "FACT_CHECK_STARTED", candidate.url);
         const bundle = await sourceBundle(candidate, candidates);
-        const publication = await createPublication(env, candidate, bundle, candidate.focus ? "focus" : "auto");
+        const publication = await createPublication(env, candidate, bundle, "auto");
         const contentType = publication.contentType;
         const qualityReport = await qualityGate(env, publication, bundle, contentType);
         await log(env, run.id, "FACT_CHECK_PASSED", `${publication.factSheet.claims.length} claims; ${bundle.length} source(s)`);
