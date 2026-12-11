@@ -3,6 +3,7 @@ import { localizeArticle, localizeRows } from './public-localization.js';
 import { adsEnabled, adsenseClient } from './ads-config.js';
 import { institutionalDocument, institutionalSlugs } from './public-institutional.js';
 import { businessDashboardPage, businessPlacement, businessProfilePage, businessPublicPage } from './business-frontend.js';
+import { renderEditorialBody } from './editorial-renderer.js';
 
 export const locales = ['fr', 'ar', 'en', 'es', 'pt'];
 const sections = ['intelligence-artificielle', 'innovation', 'robotique', 'cybersecurite', 'espace'];
@@ -52,7 +53,10 @@ const safeUrl = value => { try { if(/^\/(?!\/)/.test(String(value)))return esc(v
 // Build contact addresses client-side so Cloudflare's email obfuscation does
 // not replace the mailto: destination. The visible address and mailto link are
 // restored immediately by the shared, deferred frontend script.
-const directEmailLink = subject => `<a class="direct-email" href="#contact-email" data-email-local="aetbconseil" data-email-domain="gmail.com" data-email-subject="${esc(subject)}" aria-label="E-mail TAMUSNI">Adresse e-mail</a>`;
+// The client turns this into the real mailto link and visible address.  Do not
+// give it a generic aria-label: it would mask the address from assistive
+// technology once the progressive enhancement has run.
+const directEmailLink = subject => `<a class="direct-email" href="#contact-email" data-email-local="aetbconseil" data-email-domain="gmail.com" data-email-subject="${esc(subject)}">Adresse e-mail</a>`;
 const normalizeSearch = value => String(value||'').normalize('NFKD').replace(/\p{M}/gu,'').toLocaleLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const editDistance = (a,b) => { if(Math.abs(a.length-b.length)>2)return 3;let previous=Array.from({length:b.length+1},(_,i)=>i);for(let i=1;i<=a.length;i++){const next=[i];for(let j=1;j<=b.length;j++)next[j]=Math.min(next[j-1]+1,previous[j]+1,previous[j-1]+(a[i-1]===b[j-1]?0:1));previous=next;}return previous[b.length];};
 const matchesSearch = (query,item,locale) => { const text=normalizeSearch([storyTitle(locale,item),storyExcerpt(locale,item),localizedCategory(locale,item.category),locale==='fr'?item.body:''].join(' '));const words=text.split(' ');return normalizeSearch(query).split(' ').every(term=>text.includes(term)||term.length>=4&&words.some(word=>Math.abs(word.length-term.length)<=2&&editDistance(term,word)<=2)); };
@@ -145,7 +149,9 @@ async function article(context,locale,slug,showAds=false,origin='') {
   if (!display?.title || !display?.body) return null;
   const localesResult=await context.env.DB.prepare("SELECT locale FROM content_translations WHERE content_id=? AND locale IN ('en','ar') AND length(body)>0 UNION ALL SELECT locale FROM content_translations_extra WHERE content_id=? AND locale IN ('es','pt') AND length(body)>0").bind(item.id,item.id).all();
   const alternateLocales=locales.filter(candidateLocale=>candidateLocale==='fr'||(localesResult.results||[]).some(row=>row.locale===candidateLocale));
-  const body=String(display.body).split(/\n\s*\n/).map(p=>`<p>${esc(p).replace(/\n/g,'<br>')}</p>`).join('');
+  // The renderer keeps existing wording intact while turning already-present
+  // editorial structure into safe semantic HTML for every public format.
+  const body=renderEditorialBody(display.body,{locale,format:itemFormat(item)});
   const sourceList=(sources.results||[]).map(source=>`<li><a href="${safeUrl(source.url)}" rel="noopener noreferrer" target="_blank">${esc(source.label||source.publisher||source.url)}</a>${source.publisher?`<span>${esc(source.publisher)}${source.published_at?` · ${date(source.published_at,locale)}`:''}</span>`:''}</li>`).join('');
   const categoryIndex=item.category==='Intelligence'?0:category.indexOf(item.category);
   const publicTitle=display?.title||(locale==='fr'?item.title:t.unavailable);
