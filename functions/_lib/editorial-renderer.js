@@ -39,3 +39,17 @@ export const renderEditorialBody = (raw, { locale = 'fr', format = 'article' } =
 };
 
 export const cleanEditorialText = normaliseText;
+
+// Read-only diagnostic used by the migration dry-run.  It reports only patterns
+// which are unambiguously present and never mutates a stored story.
+export const analyzeEditorialText = raw => {
+  const value = String(raw ?? '');
+  return {
+    replacementCharacters: (value.match(/\uFFFD/g) || []).length,
+    encodedEntities: (value.match(/&(nbsp|amp|lt|gt|quot);|&#39;/gi) || []).length,
+    markdownHeadings: (value.match(/^#{1,3}\s+/gm) || []).length,
+    markdownEmphasis: (value.match(/\*\*[^*\n]+\*\*/g) || []).length,
+    suspiciousBlankRuns: (value.match(/\n\s*\n\s*\n+/g) || []).length,
+    controlCharacters: (value.match(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g) || []).length,
+  };
+};
