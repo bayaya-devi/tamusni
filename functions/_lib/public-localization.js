@@ -59,14 +59,17 @@ async function translateArticleChunk(env, locale, text, sourceLanguage) {
     ],
     response_format: { type: 'json_object' }, max_tokens: 2600, temperature: 0,
   });
-  const raw = result?.response || result?.result?.response || result?.choices?.[0]?.message?.content || result;
-  const parsed = parseModelJson(result);
+  const choice = result?.choices?.[0] || {};
+  const modelContent = choice?.message?.content || choice?.delta?.content || choice?.text;
+  const rawResult = result?.response || result?.result?.response || modelContent || result;
+  const raw = Array.isArray(rawResult) ? rawResult.map(part => part?.text || part?.content || '').join('') : rawResult;
+  const parsed = parseModelJson({ response: raw });
   const direct = typeof raw === 'string' ? raw.replace(/^```(?:json)?\s*|\s*```$/g, '').trim() : '';
   let translated = String(parsed?.translation || '').trim();
   if (!translated && direct) {
     try { translated = String(JSON.parse(direct)?.translation || '').trim(); } catch { translated = direct; }
   }
-  if (!translated) throw new Error(`EMPTY_TRANSLATION:${JSON.stringify({ keys: Object.keys(result || {}), rawType: typeof raw, rawSize: String(raw || '').length }).slice(0, 120)}`);
+  if (!translated) throw new Error('EMPTY_TRANSLATION');
   return translated;
 }
 
