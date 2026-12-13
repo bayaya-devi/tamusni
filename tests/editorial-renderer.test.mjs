@@ -10,6 +10,14 @@ test('keeps technical and multilingual terms while rendering existing structure'
   assert.match(html, /الذكاء الاصطناعي/);
 });
 
+test('restores legacy headings separated by a single line break without changing their text', () => {
+  const body = 'Introduction conservée.\n## Une section historique\nTexte conservé avec C# et GPT-5.';
+  const html = renderEditorialBody(body, { locale: 'fr' });
+  assert.match(html, /<p dir="auto">Introduction conservée\.<\/p>/);
+  assert.match(html, /<h2 dir="auto">Une section historique<\/h2>/);
+  assert.match(html, /Texte conservé avec C# et GPT-5\./);
+});
+
 test('renders Arabic blocks with an explicit right-to-left direction', () => {
   const html = renderEditorialBody('الذكاء الاصطناعي يتطور.\n\n> «اقتباس»', { locale: 'ar' });
   assert.match(html, /<p dir="rtl">/);

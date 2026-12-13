@@ -18,14 +18,51 @@ const inline = value => escapeHtml(value)
 export const editorialBlocks = raw => {
   const text = normaliseText(raw);
   if (!text) return [];
-  return text.split(/\n\s*\n+/).map(block => block.trim()).filter(Boolean).map(block => {
-    const heading = block.match(/^#{1,3}\s+(.+)$/);
-    if (heading) return { type: 'heading', value: heading[1] };
-    if (/^>\s+/.test(block)) return { type: 'quote', value: block.replace(/^>\s?/gm, '') };
-    const lines = block.split('\n');
-    if (lines.length && lines.every(line => /^[-*•]\s+/.test(line))) return { type: 'list', value: lines.map(line => line.replace(/^[-*•]\s+/, '')) };
-    return { type: 'paragraph', value: block };
-  });
+  const blocks = [];
+  let paragraph = [];
+  let quote = [];
+  let list = [];
+  const flushParagraph = () => {
+    if (paragraph.length) blocks.push({ type: 'paragraph', value: paragraph.join('\n') });
+    paragraph = [];
+  };
+  const flushQuote = () => {
+    if (quote.length) blocks.push({ type: 'quote', value: quote.join('\n') });
+    quote = [];
+  };
+  const flushList = () => {
+    if (list.length) blocks.push({ type: 'list', value: list });
+    list = [];
+  };
+  const flush = () => { flushParagraph(); flushQuote(); flushList(); };
+
+  // Older entries sometimes have headings separated by one line break only.
+  // Tokenising line-by-line preserves their words while restoring the existing
+  // editorial structure, rather than requiring a destructive data migration.
+  for (const rawLine of text.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) { flush(); continue; }
+    const heading = line.match(/^#{1,3}\s+(.+)$/);
+    if (heading) {
+      flush();
+      blocks.push({ type: 'heading', value: heading[1] });
+      continue;
+    }
+    if (/^>\s+/.test(line)) {
+      flushParagraph(); flushList();
+      quote.push(line.replace(/^>\s?/, ''));
+      continue;
+    }
+    if (/^[-*•]\s+/.test(line)) {
+      flushParagraph(); flushQuote();
+      list.push(line.replace(/^[-*•]\s+/, ''));
+      continue;
+    }
+    flushQuote(); flushList();
+    paragraph.push(line);
+  }
+  flush();
+  return blocks;
 };
 
 const mediaFigure = (media, dir) => {
