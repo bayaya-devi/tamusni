@@ -59,7 +59,13 @@ async function translateArticleChunk(env, locale, text, sourceLanguage) {
     ],
     response_format: { type: 'json_object' }, max_tokens: 2600, temperature: 0,
   });
-  const translated = String(parseModelJson(result)?.translation || '').trim();
+  const raw = result?.response || result?.result?.response || result?.choices?.[0]?.message?.content || result;
+  const parsed = parseModelJson(result);
+  const direct = typeof raw === 'string' ? raw.replace(/^```(?:json)?\s*|\s*```$/g, '').trim() : '';
+  let translated = String(parsed?.translation || '').trim();
+  if (!translated && direct) {
+    try { translated = String(JSON.parse(direct)?.translation || '').trim(); } catch { translated = direct; }
+  }
   if (!translated) throw new Error('EMPTY_TRANSLATION');
   return translated;
 }
