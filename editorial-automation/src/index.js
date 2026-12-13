@@ -7,6 +7,7 @@ import { claimNextJob, completeJob, ensureJob, retryJob } from "../../automation
 import { notifyContentSubscribers } from "../../functions/_lib/push.js";
 import { processCampaigns as processBusinessCampaigns } from "../../business-automation/src/index.js";
 import { runNervousCycle } from "../../functions/_lib/nervous-service.js";
+import { EDITORIAL_LOCALES } from "../../functions/_lib/translation-policy.js";
 
 const TEXT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 const IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
@@ -333,9 +334,10 @@ async function savePreparedPublication(env, run, candidate, publication, quality
   if (duplicate) throw new Error("DUPLICATE_REJECTED:similar recent TAMUSNI story");
   const statements = [
     ...(media ? [env.DB.prepare("INSERT INTO editorial_media(media_key,content_type,data_base64,alt_text,disclosure,created_at) VALUES(?,?,?,?,?,?)").bind(media.key, media.contentType, media.base64, media.alt, media.disclosure, now)] : []),
-    env.DB.prepare("INSERT INTO content_items(id,slug,type,editorial_format,status,title,excerpt,body,summary,category,author_name,cover_url,fact_check_status,published_at,scheduled_at,created_at,updated_at,automated,automation_run_id,fact_sheet_json,image_disclosure) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(id, slug, publication.contentType === "brief" ? "brief" : "article", publication.contentType, "scheduled", fr.title, fr.excerpt, fr.body, fr.summary, candidate.category, PUBLIC_AUTHOR, media ? `/media/${media.key}` : null, "verified", null, scheduledAt, now, now, 1, run.id, JSON.stringify({ ...publication.factSheet, editorialScore: publication.editorialScore, contentType: publication.contentType }), media?.disclosure || null),
+    env.DB.prepare("INSERT INTO content_items(id,slug,type,editorial_format,status,title,excerpt,body,summary,category,author_name,cover_url,fact_check_status,published_at,scheduled_at,created_at,updated_at,automated,automation_run_id,fact_sheet_json,image_disclosure,source_language) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(id, slug, publication.contentType === "brief" ? "brief" : "article", publication.contentType, "scheduled", fr.title, fr.excerpt, fr.body, fr.summary, candidate.category, PUBLIC_AUTHOR, media ? `/media/${media.key}` : null, "verified", null, scheduledAt, now, now, 1, run.id, JSON.stringify({ ...publication.factSheet, editorialScore: publication.editorialScore, contentType: publication.contentType }), media?.disclosure || null, "fr"),
     ...["fr", "en", "ar"].map(locale => { const text = publication.translations[locale]; return env.DB.prepare("INSERT INTO content_translations(content_id,locale,title,excerpt,body,summary,ai_disclosure,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)").bind(id, locale, text.title, text.excerpt, text.body, text.summary, aiDisclosure(locale), now, now); }),
     ...["es", "pt"].map(locale => { const text = publication.translations[locale]; return env.DB.prepare("INSERT INTO content_translations_extra(content_id,locale,title,excerpt,body,summary,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)").bind(id, locale, text.title, text.excerpt, text.body, text.summary, now, now); }),
+    ...EDITORIAL_LOCALES.map(locale => env.DB.prepare("INSERT INTO content_translation_status(content_id,locale,status,error_code,updated_at) VALUES(?,?,?,?,?)").bind(id, locale, "ready", null, now)),
     ...publication.sources.map(source => env.DB.prepare("INSERT INTO content_sources(id,content_id,label,url,publisher,published_at,created_at) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(), id, source.label, source.url, source.publisher || "", source.publishedAt || null, now)),
     env.DB.prepare("UPDATE editorial_candidates SET selected=1 WHERE run_id=? AND url=?").bind(run.id, candidate.url),
     env.DB.prepare("UPDATE editorial_runs SET status='ready',category=?,content_id=?,selected_topic=?,quality_report_json=?,updated_at=?,completed_at=? WHERE id=?").bind(candidate.category, id, fr.title, JSON.stringify({ editorialScore: publication.editorialScore, contentType: publication.contentType, quality: qualityReport, seoGeo: seoGeoReport, image: media ? "generated" : "fallback" }), now, now, run.id),
@@ -466,9 +468,10 @@ async function publishDue(env, date = new Date(), force = false, ctx = null, onl
     const minimumBody = ["brief", "flash"].includes(item.editorial_format || item.type) ? 350 : 1200;
     const primaryTranslations = await env.DB.prepare("SELECT COUNT(*) AS count FROM content_translations WHERE content_id=? AND locale IN ('fr','en','ar') AND length(body)>=?").bind(item.id, minimumBody).first();
     const extraTranslations = await env.DB.prepare("SELECT COUNT(*) AS count FROM content_translations_extra WHERE content_id=? AND locale IN ('es','pt') AND length(body)>=?").bind(item.id, minimumBody).first();
+    const translationStatuses = await env.DB.prepare("SELECT COUNT(*) AS count FROM content_translation_status WHERE content_id=? AND locale IN ('fr','en','ar','es','pt') AND status='ready'").bind(item.id).first();
     const sources = await env.DB.prepare("SELECT COUNT(*) AS count FROM content_sources WHERE content_id=? AND url LIKE 'https://%'").bind(item.id).first();
     const media = item.cover_url ? await env.DB.prepare("SELECT 1 FROM editorial_media WHERE media_key=?").bind(String(item.cover_url).replace("/media/", "")).first() : true;
-    if (!item.title || !item.excerpt || !item.body || Number(primaryTranslations?.count || 0) !== 3 || Number(extraTranslations?.count || 0) !== 2 || Number(sources?.count || 0) < 1 || !media) {
+    if (!item.title || !item.excerpt || !item.body || Number(primaryTranslations?.count || 0) !== 3 || Number(extraTranslations?.count || 0) !== 2 || Number(translationStatuses?.count || 0) !== 5 || Number(sources?.count || 0) < 1 || !media) {
       await env.DB.prepare("UPDATE content_items SET status='draft',updated_at=? WHERE id=?").bind(now, item.id).run();
       if (run) await log(env, run.id, "PUBLICATION_BLOCKED", "Missing source, translation, media or minimum editorial content");
       results.push({ slug: item.slug, published: false, error: "PUBLICATION_BLOCKED" });
