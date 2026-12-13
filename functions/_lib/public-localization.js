@@ -1,5 +1,3 @@
-import { applyEditorialOutline } from './editorial-outlines.js';
-
 const targetNames={en:'English',ar:'Modern Standard Arabic',es:'Spanish',pt:'Portuguese'};
 const sourceNames={fr:'French',en:'English',ar:'Modern Standard Arabic',es:'Spanish',pt:'Portuguese'};
 
@@ -22,7 +20,7 @@ export const translationChunks = (value, maximum = 1400) => {
 const usableArticleTranslation = (item, translation) => {
   if (!translation?.body) return false;
   const sourceLength = String(item?.body || '').trim().length;
-  return !sourceLength || String(translation.body).trim().length >= Math.min(900, Math.floor(sourceLength * 0.45));
+  return !sourceLength || String(translation.body).trim().length >= Math.max(1200, Math.floor(sourceLength * 0.55));
 };
 
 function parseModelJson(result){
@@ -87,7 +85,7 @@ export async function localizeArticle(context,locale,item,translation){
       if(!batch.length)return null;
       title=batch[0].title;excerpt=batch[0].excerpt;
     }
-    const chunks=translationChunks(applyEditorialOutline(item.slug,item.body));
+    const chunks=translationChunks(item.body);
     const translatedBody=(await Promise.all(chunks.map(async text=>{
       const result=await context.env.AI.run('@cf/meta/m2m100-1.2b',{text,source_lang:item.source_language||'fr',target_lang:locale});
       const output=String(result?.translated_text||result?.translation||'').trim();
