@@ -18,6 +18,14 @@ const inline = value => escapeHtml(value)
 export const editorialBlocks = raw => {
   const text = normaliseText(raw);
   if (!text) return [];
+  // A few historical imports flattened an entire Markdown document to one
+  // line. The `## ` markers still safely delimit its original sections, but
+  // the title/body boundary inside each segment is lost. Keep every word and
+  // restore readable section breaks instead of guessing a false heading.
+  if (!text.includes('\n') && text.startsWith('## ') && text.includes(' ## ')) {
+    return text.split(/(?:^|\s)##\s+/).map(value => value.trim()).filter(Boolean)
+      .map(value => ({ type: 'paragraph', value }));
+  }
   const blocks = [];
   let paragraph = [];
   let quote = [];
@@ -39,12 +47,7 @@ export const editorialBlocks = raw => {
   // Older entries sometimes have headings separated by one line break only.
   // Tokenising line-by-line preserves their words while restoring the existing
   // editorial structure, rather than requiring a destructive data migration.
-  // Some imported historical bodies collapsed paragraph breaks and retain a
-  // Markdown H2 immediately after a completed sentence. `## ` is specific
-  // enough to recover that structure without touching technical names such as
-  // C# or ordinary hash characters.
-  const lines = text.replace(/([.!?…])\s+(#{2,3}\s+)/g, '$1\n$2').split('\n');
-  for (const rawLine of lines) {
+  for (const rawLine of text.split('\n')) {
     const line = rawLine.trim();
     if (!line) { flush(); continue; }
     const heading = line.match(/^#{1,3}\s+(.+)$/);

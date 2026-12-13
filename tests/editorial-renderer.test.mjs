@@ -10,11 +10,11 @@ test('keeps technical and multilingual terms while rendering existing structure'
   assert.match(html, /الذكاء الاصطناعي/);
 });
 
-test('restores legacy headings separated by a single line break without changing their text', () => {
-  const body = 'Introduction conservée. ## Une section historique\nTexte conservé avec C# et GPT-5.';
+test('separates flattened historical markdown sections without guessing missing heading boundaries', () => {
+  const body = '## Introduction historique. ## Une section historique Texte conservé avec C# et GPT-5.';
   const html = renderEditorialBody(body, { locale: 'fr' });
-  assert.match(html, /<p dir="auto">Introduction conservée\.<\/p>/);
-  assert.match(html, /<h2 dir="auto">Une section historique<\/h2>/);
+  assert.doesNotMatch(html, /##/);
+  assert.match(html, /<p dir="auto">Introduction historique\.<\/p>/);
   assert.match(html, /Texte conservé avec C# et GPT-5\./);
 });
 
