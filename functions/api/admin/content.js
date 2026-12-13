@@ -36,6 +36,23 @@ async function replaceSource(context, id, body, now) {
   const url = httpsUrl(body.sourceUrl); const label = cleanText(body.sourceLabel,200);
   if (url && label) await context.env.DB.prepare("INSERT INTO content_sources(id,content_id,label,url,publisher,created_at) VALUES(?,?,?,?,?,?)").bind(crypto.randomUUID(),id,label,url,cleanText(body.sourcePublisher,120),now).run();
 }
+function editorialMedia(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 2).map((entry, index) => ({
+    position: index + 1,
+    afterParagraph: Math.max(1, Math.min(80, Number(entry?.afterParagraph) || 3 + index * 4)),
+    url: httpsUrl(entry?.url),
+    caption: cleanText(entry?.caption, 360),
+    altText: cleanText(entry?.altText, 240),
+    credit: cleanText(entry?.credit, 180)
+  })).filter((entry) => entry.url);
+}
+async function replaceEditorialMedia(context, id, rawMedia, now) {
+  await context.env.DB.prepare("DELETE FROM content_media WHERE content_id=?").bind(id).run();
+  for (const media of editorialMedia(rawMedia)) {
+    await context.env.DB.prepare("INSERT INTO content_media(id,content_id,position,after_paragraph,url,caption,alt_text,credit,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(), id, media.position, media.afterParagraph, media.url, media.caption || null, media.altText || null, media.credit || null, now, now).run();
+  }
+}
 
 export async function onRequestGet(context) {
   if (!await requireAdmin(context)) return json({ error: "Accès réservé à l’administration." }, 403);
@@ -43,11 +60,12 @@ export async function onRequestGet(context) {
   if (id) {
     const item = await context.env.DB.prepare("SELECT * FROM content_items WHERE id=?").bind(id).first();
     if (!item) return json({ error: "Contenu introuvable." }, 404);
-    const [sources,tags] = await Promise.all([
+    const [sources,tags,media] = await Promise.all([
       context.env.DB.prepare("SELECT label,url,publisher FROM content_sources WHERE content_id=? ORDER BY created_at").bind(id).all(),
-      context.env.DB.prepare("SELECT t.name FROM tags t JOIN content_tags ct ON ct.tag_id=t.id WHERE ct.content_id=? ORDER BY t.name").bind(id).all()
+      context.env.DB.prepare("SELECT t.name FROM tags t JOIN content_tags ct ON ct.tag_id=t.id WHERE ct.content_id=? ORDER BY t.name").bind(id).all(),
+      context.env.DB.prepare("SELECT position,after_paragraph,url,caption,alt_text,credit FROM content_media WHERE content_id=? ORDER BY position").bind(id).all().catch(() => ({ results: [] }))
     ]);
-    return json({ item, sources: sources.results || [], tags: tags.results || [] });
+    return json({ item, sources: sources.results || [], tags: tags.results || [], media: media.results || [] });
   }
   const result = await context.env.DB.prepare("SELECT id,slug,type,status,title,category,author_name,fact_check_status,sponsored,published_at,scheduled_at,updated_at FROM content_items ORDER BY updated_at DESC LIMIT 100").all();
   return json({ items: result.results || [] });
@@ -66,7 +84,7 @@ export async function onRequestPost(context) {
   try {
     await context.env.DB.prepare("INSERT INTO content_items(id,slug,type,status,title,excerpt,body,summary,category,author_name,cover_url,media_url,transcript,subtitles_url,fact_check_status,sponsored,sponsor_name,published_at,scheduled_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").bind(id,slug,type,status,title,cleanText(body.excerpt,500),cleanText(body.body,15000),cleanText(body.summary,1000),cleanText(body.category,80)||"Actualité",cleanText(body.authorName,100)||"Rédaction TAMUSNI",httpsUrl(body.coverUrl),httpsUrl(body.mediaUrl),cleanText(body.transcript,15000),httpsUrl(body.subtitlesUrl),checks.has(body.factCheckStatus)?body.factCheckStatus:"verified",body.sponsored?1:0,cleanText(body.sponsorName,100)||null,status==="published"?(body.publishedAt||now):null,status==="scheduled"?(body.scheduledAt||null):null,now,now).run();
     if(status==="scheduled")await context.env.DB.prepare("INSERT INTO admin_notifications(id,type,title,body,target_url,target_type,target_id,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),"content","Contenu programmé",`Publication prévue : ${title}`,"/admin/#content","content",id,now).run();
-    await replaceSource(context,id,body,now); await replaceTags(context,id,body.tags); await audit(context,admin,"content.create",id,{slug,status});
+    await replaceSource(context,id,body,now); await replaceTags(context,id,body.tags); await replaceEditorialMedia(context,id,body.media,now); await audit(context,admin,"content.create",id,{slug,status});
     if (status === "published") {
       await context.env.DB.prepare("INSERT INTO notifications(id,user_id,title,url,created_at) SELECT lower(hex(randomblob(16))),user_id,?,?,? FROM topic_subscriptions WHERE LOWER(topic)=LOWER(?)").bind(`Nouveau contenu : ${title}`,`/articles/${slug}`,now,cleanText(body.category,80)||"Actualité").run();
       notifyContentSubscribers(context, cleanText(body.category,80)||"Actualité", slug, title);
@@ -91,7 +109,7 @@ export async function onRequestPatch(context) {
     try {
       await context.env.DB.prepare("UPDATE content_items SET slug=?,type=?,status=?,title=?,excerpt=?,body=?,summary=?,category=?,author_name=?,cover_url=?,media_url=?,transcript=?,subtitles_url=?,fact_check_status=?,sponsored=?,sponsor_name=?,published_at=?,scheduled_at=?,updated_at=? WHERE id=?").bind(slug,type,status,title,cleanText(body.excerpt,500),cleanText(body.body,15000),cleanText(body.summary,1000),cleanText(body.category,80)||"Actualité",cleanText(body.authorName,100)||"Rédaction TAMUSNI",httpsUrl(body.coverUrl),httpsUrl(body.mediaUrl),cleanText(body.transcript,15000),httpsUrl(body.subtitlesUrl),checks.has(body.factCheckStatus)?body.factCheckStatus:"verified",body.sponsored?1:0,cleanText(body.sponsorName,100)||null,status==="published"?(existing.published_at||now):existing.published_at,status==="scheduled"?(body.scheduledAt||existing.scheduled_at):null,now,id).run();
       if(status==="scheduled"&&existing.status!=="scheduled")await context.env.DB.prepare("INSERT INTO admin_notifications(id,type,title,body,target_url,target_type,target_id,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(crypto.randomUUID(),"content","Contenu programmé",`Publication prévue : ${title}`,"/admin/#content","content",id,now).run();
-      await replaceSource(context,id,body,now); await replaceTags(context,id,body.tags); await audit(context,admin,"content.update",id,{slug,status});
+      await replaceSource(context,id,body,now); await replaceTags(context,id,body.tags); await replaceEditorialMedia(context,id,body.media,now); await audit(context,admin,"content.update",id,{slug,status});
       return json({ok:true,slug});
     } catch { return json({error:"Cette URL est déjà utilisée."},409); }
   }
