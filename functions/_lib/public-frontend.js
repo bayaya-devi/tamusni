@@ -4,6 +4,7 @@ import { adsEnabled, adsenseClient } from './ads-config.js';
 import { institutionalDocument, institutionalSlugs } from './public-institutional.js';
 import { businessDashboardPage, businessPlacement, businessProfilePage, businessPublicPage } from './business-frontend.js';
 import { renderEditorialBody } from './editorial-renderer.js';
+import { applyEditorialOutline } from './editorial-outlines.js';
 
 export const locales = ['fr', 'ar', 'en', 'es', 'pt'];
 const sections = ['intelligence-artificielle', 'innovation', 'robotique', 'cybersecurite', 'espace'];
@@ -152,7 +153,7 @@ async function article(context,locale,slug,showAds=false,origin='') {
   // The renderer keeps existing wording intact while turning already-present
   // editorial structure into safe semantic HTML for every public format.
   const inlineAd=showAds?(slot,paragraph)=>`<aside class="ad-placement article-inline-ad" data-ad-slot="article-inline-${slot}" data-after-paragraph="${paragraph}" aria-label="${t.sponsored}"></aside>`:null;
-  const body=renderEditorialBody(display.body,{locale,media:(mediaResult.results||[]).map(entry=>({...entry,alt:entry.alt_text})),inlineAd});
+  const body=renderEditorialBody(applyEditorialOutline(item.slug,display.body),{locale,media:(mediaResult.results||[]).map(entry=>({...entry,alt:entry.alt_text})),inlineAd});
   const sourceList=(sources.results||[]).map(source=>`<li><a href="${safeUrl(source.url)}" rel="noopener noreferrer" target="_blank">${esc(source.label||source.publisher||source.url)}</a>${source.publisher?`<span>${esc(source.publisher)}${source.published_at?` · ${date(source.published_at,locale)}`:''}</span>`:''}</li>`).join('');
   const categoryIndex=item.category==='Intelligence'?0:category.indexOf(item.category);
   const publicTitle=display?.title||(locale==='fr'?item.title:t.unavailable);
