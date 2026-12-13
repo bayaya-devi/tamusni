@@ -54,7 +54,13 @@ export async function onRequest(context){
       if(rendered)return rendered;
     }
     const legacy=pathname.match(/^\/(intelligence-artificielle|innovation|robotique|cybersecurite|espace|articles\/[^/]+|a-propos|contact|methodologie-editoriale|politique-ia|politique-corrections|mentions-legales|confidentialite|cookies|conditions-utilisation|mon-espace|business(?:\/espace)?)\/?$/);
-    if(legacy)return Response.redirect(new URL(`/fr/${legacy[1]}/`,requestUrl.origin),308);
+    if(legacy){
+      const requestedLocale=requestUrl.searchParams.get('lang');
+      const locale=locales.includes(requestedLocale)?requestedLocale:'fr';
+      const target=new URL(`/${locale}/${legacy[1]}/`,requestUrl.origin);
+      for(const [key,value] of requestUrl.searchParams)if(key!=='lang')target.searchParams.set(key,value);
+      return Response.redirect(target,308);
+    }
     if(pathname==='/connexion/'||pathname==='/inscription/')return publicResponse(context,'fr',pathname.slice(1));
     if(pathname==='/compte/')return Response.redirect(new URL('/fr/mon-espace/',requestUrl.origin),308);
     if(pathname==='/mot-de-passe-oublie/')return Response.redirect(new URL('/fr/connexion/',requestUrl.origin),308);
