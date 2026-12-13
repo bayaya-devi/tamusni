@@ -39,7 +39,12 @@ export const editorialBlocks = raw => {
   // Older entries sometimes have headings separated by one line break only.
   // Tokenising line-by-line preserves their words while restoring the existing
   // editorial structure, rather than requiring a destructive data migration.
-  for (const rawLine of text.split('\n')) {
+  // Some imported historical bodies collapsed paragraph breaks and retain a
+  // Markdown H2 immediately after a completed sentence. `## ` is specific
+  // enough to recover that structure without touching technical names such as
+  // C# or ordinary hash characters.
+  const lines = text.replace(/([.!?…])\s+(#{2,3}\s+)/g, '$1\n$2').split('\n');
+  for (const rawLine of lines) {
     const line = rawLine.trim();
     if (!line) { flush(); continue; }
     const heading = line.match(/^#{1,3}\s+(.+)$/);
