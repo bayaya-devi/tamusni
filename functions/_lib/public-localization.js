@@ -75,7 +75,7 @@ async function translateArticleChunk(env, locale, text, sourceLanguage) {
   if (!translated && direct) {
     try { translated = String(JSON.parse(direct)?.translation || '').trim(); } catch { translated = direct; }
   }
-  if (!translated) throw new Error(`EMPTY_TRANSLATION:${JSON.stringify({ choiceKeys: Object.keys(choice), messageKeys: Object.keys(choice.message || {}), rawSize: raw.length }).slice(0, 120)}`);
+  if (!translated) throw new Error('EMPTY_TRANSLATION');
   return translated;
 }
 
