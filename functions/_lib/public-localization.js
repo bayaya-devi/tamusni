@@ -62,7 +62,13 @@ async function translateArticleChunk(env, locale, text, sourceLanguage) {
   const choice = result?.choices?.[0] || {};
   const modelContent = choice?.message?.content || choice?.delta?.content || choice?.text;
   const rawResult = result?.response || result?.result?.response || modelContent || result;
-  const raw = Array.isArray(rawResult) ? rawResult.map(part => part?.text || part?.content || '').join('') : rawResult;
+  const toText = value => {
+    if (typeof value === 'string') return value;
+    if (Array.isArray(value)) return value.map(toText).join('');
+    if (value && typeof value === 'object') return String(value.text || value.output_text || value.content || value.value || '');
+    return '';
+  };
+  const raw = toText(rawResult);
   const parsed = parseModelJson({ response: raw });
   const direct = typeof raw === 'string' ? raw.replace(/^```(?:json)?\s*|\s*```$/g, '').trim() : '';
   let translated = String(parsed?.translation || '').trim();
