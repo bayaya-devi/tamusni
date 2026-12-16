@@ -119,6 +119,7 @@ for(const locale of ['fr','ar','en','es','pt']){
     assert.match(html,new RegExp(`<html lang="${locale}" dir="${locale==='ar'?'rtl':'ltr'}"`));
     assert.match(html,/class="site-header"/);
     assert.match(html,/class="site-footer"/);
+    assert.equal((html.match(/<h1\b/g)||[]).length,1);
     assert.doesNotMatch(html,/tamusni-rail/);
     assert.doesNotMatch(html,/theme-toggle|tamusni-theme/);
     assert.match(html,/matchMedia\('\(prefers-color-scheme:dark\)'\)/);
