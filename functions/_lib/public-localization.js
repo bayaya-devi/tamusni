@@ -107,6 +107,9 @@ export async function localizeRows(context,locale,rows){
 
 export async function localizeArticle(context,locale,item,translation){
   if(locale===item.source_language||locale==='fr')return translation||item;
+  // A public request must never turn an incomplete machine translation into
+  // an indexed page. Translation jobs publish only after their own checks.
+  if(!translation)return null;
   if(translation?.title&&usableArticleTranslation(item,translation))return translation;
   if(!context.env.AI)return translation||null;
   try{

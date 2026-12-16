@@ -13,7 +13,7 @@ export async function onRequestGet(context) {
   const now = new Date().toISOString();
   const [itemsResult, translationsResult] = await Promise.all([
     context.env.DB.prepare("SELECT id,slug,updated_at FROM content_items WHERE status='published' AND published_at<=? ORDER BY published_at DESC").bind(now).all(),
-    context.env.DB.prepare("SELECT content_id,locale FROM content_translations WHERE locale IN ('en','ar') AND length(body)>0 UNION ALL SELECT content_id,locale FROM content_translations_extra WHERE locale IN ('es','pt') AND length(body)>0").all()
+    context.env.DB.prepare("SELECT t.content_id,t.locale FROM content_translations t JOIN content_translation_status s ON s.content_id=t.content_id AND s.locale=t.locale AND s.status='ready' WHERE t.locale IN ('en','ar') AND length(t.body)>0 UNION ALL SELECT t.content_id,t.locale FROM content_translations_extra t JOIN content_translation_status s ON s.content_id=t.content_id AND s.locale=t.locale AND s.status='ready' WHERE t.locale IN ('es','pt') AND length(t.body)>0").all()
   ]);
   const translations = translationsResult.results || [];
   const pages = fixedPaths.map((path) => ({ path, lastmod: null, locales })).concat((itemsResult.results || []).map((item) => ({

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { translationChunks } from '../functions/_lib/public-localization.js';
+import { localizeArticle, translationChunks } from '../functions/_lib/public-localization.js';
 
 test('translation chunks retain every sentence from a flattened historical body', () => {
   const source = 'Première phrase. Deuxième phrase. Troisième phrase. Quatrième phrase.';
@@ -13,4 +13,10 @@ test('translation chunks retain every sentence from a flattened historical body'
 test('translation chunks preserve Arabic punctuation', () => {
   const source = 'الجملة الأولى. الجملة الثانية؟ الجملة الثالثة.';
   assert.equal(translationChunks(source, 28).join(' '), source);
+});
+
+test('does not expose an untranslated article as a public localized page', async () => {
+  const item = { id: 'content-1', slug: 'article-test', body: 'Texte source.', source_language: 'fr' };
+  const result = await localizeArticle({ env: { AI: { run: async () => ({}) } } }, 'en', item, null);
+  assert.equal(result, null);
 });
