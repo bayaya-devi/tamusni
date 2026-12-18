@@ -23,7 +23,7 @@ clarté sans augmenter leur valeur journalistique.
 
 ## Conservés comme articles moyens solides, sans ajout artificiel
 
-esa-mistral-ia-spatial-europeenne; fact-check-ia-centres-donnees-electricite-mondiale; balises-sarsat-secours-hors-couverture-mobile; enisa-2026-dependances-cyber-risque; lancement-de-playground-creez-et-jouez-a-des-jeux-personnalises; avertissement-de-cisa-sur-les-vulnerabilites-de-satel-netco-design; nasa-aide-a-percer-les-mysteres-des-lunes-de-mars-dans-la-prochaine-mission; google-atlas-usage-ia-recherche-scientifique; ai-act-transparence-2026; stockage-batteries-2025; debris-orbitaux-fin-de-mission; nasa-blue-origin-reseau-telecommunications-mars.
+esa-mistral-ia-spatial-europeenne; fact-check-ia-centres-donnees-electricite-mondiale; balises-sarsat-secours-hors-couverture-mobile; enisa-2026-dependances-cyber-risque; lancement-de-playground-creez-et-jouez-a-des-jeux-personnalises; nasa-aide-a-percer-les-mysteres-des-lunes-de-mars-dans-la-prochaine-mission; esa-iceye-leonardo-etudes-eogs-observation-terre; cern-deconnexion-lhc-hilumi-atlas-cms.
 
 Ils possèdent déjà une structure, une source pertinente et un traitement adapté.
 Ils restent classés « moyen » car une nouvelle passe ne serait justifiée que par de
