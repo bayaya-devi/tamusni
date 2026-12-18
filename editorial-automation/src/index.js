@@ -61,7 +61,7 @@ async function categoriesForCycle(env, state) {
 
 async function beginRun(env, localDate, state, force = false) {
   const existing = await env.DB.prepare("SELECT * FROM editorial_runs WHERE local_date=? AND purpose='prepare'").bind(localDate).first();
-  if (existing && ["published", "ready", "content_ready_but_not_public"].includes(existing.status)) return { run: existing, created: false };
+  if (existing && ["published", "ready", "content_ready_but_not_public", "completed_no_content"].includes(existing.status)) return { run: existing, created: false };
   // `no_topic` is retained for compatibility with pre-durable-worker runs.
   // It is not a terminal state: an unmet editorial deadline remains due.
   if (existing && (force || ["failed", "no_topic", "running", "content_ready_but_not_public"].includes(existing.status))) {
@@ -411,9 +411,10 @@ async function prepare(env, date = new Date(), force = false) {
     const quotaBlocked = (rejections.results || []).some(row => cloudQuotaError(row.rejection_reason));
     const code = quotaBlocked ? "AI_QUOTA_EXHAUSTED" : "NO_ELIGIBLE_CONTENT";
     const detail = quotaBlocked ? "Cloudflare Workers AI free allocation is exhausted; the deadline remains queued for Cloud or the local agent." : "No candidate passed source, score, evidence, originality and multilingual quality checks.";
-    await env.DB.prepare("UPDATE editorial_runs SET status='failed',error_code=?,error_detail=?,updated_at=?,completed_at=? WHERE id=?").bind(code, detail, nowIso(), nowIso(), run.id).run();
-    await log(env, run.id, code, "publication remains due and will be retried");
-    return { ok: false, noTopic: true, runId: run.id, retry: true, waitingReason: quotaBlocked ? "AI_QUOTA_EXHAUSTED" : null };
+    const runStatus = quotaBlocked ? "failed" : "completed_no_content";
+    await env.DB.prepare("UPDATE editorial_runs SET status=?,error_code=?,error_detail=?,updated_at=?,completed_at=? WHERE id=?").bind(runStatus, code, detail, nowIso(), nowIso(), run.id).run();
+    await log(env, run.id, code, quotaBlocked ? "publication remains due and will be retried" : "no suitable content: deadline completed without publication");
+    return { ok: false, noTopic: true, runId: run.id, retry: quotaBlocked, waitingReason: quotaBlocked ? "AI_QUOTA_EXHAUSTED" : null };
   } catch (error) {
     await env.DB.prepare("UPDATE editorial_runs SET status='failed',error_code=?,error_detail=?,updated_at=?,completed_at=? WHERE id=?").bind("PREPARE_FAILED", plainText(String(error.message || error), 800), nowIso(), nowIso(), run.id).run();
     await log(env, run.id, "PREPARE_FAILED", String(error.message || error));
@@ -637,6 +638,10 @@ async function scheduledRun(env, date = new Date(), ctx = null) {
       return { clock, prepared, published, completedJob: job.id };
     }
     const reason = prepared?.waitingReason || (prepared?.noTopic ? "NO_ELIGIBLE_CONTENT" : "PUBLICATION_NOT_YET_VERIFIED");
+    if (prepared?.noTopic && !prepared?.waitingReason) {
+      await completeJob(env.DB, job, { outcome: "completed_no_content", reason, runId: prepared.runId });
+      return { clock, prepared, published, completedNoContentJob: job.id, reason };
+    }
     await retryJob(env.DB, job, reason, nowIso(), prepared?.waitingReason ? { waitingReason: prepared.waitingReason, nextAttemptAt: nextCloudQuotaWindow() } : {});
     return { clock, prepared, published, retryPending: job.id, reason };
   } catch (error) {

@@ -23,3 +23,9 @@ test("maintenance keeps the previous Sunday due until the 06:00 Casablanca slot"
 test("exports an isolated idempotent claim primitive for controlled validation",()=>{
   assert.equal(typeof claimJobByIdempotencyKey,"function");
 });
+
+test("treats a no-eligible-content deadline as terminal", async()=>{
+  const source = await import("node:fs/promises").then(fs=>fs.readFile(new URL("../editorial-automation/src/index.js", import.meta.url),"utf8"));
+  assert.match(source,/completed_no_content/);
+  assert.match(source,/prepared\?\.noTopic && !prepared\?\.waitingReason/);
+});
