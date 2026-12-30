@@ -3,6 +3,12 @@ import { applyEditorialOutline } from './editorial-outlines.js';
 const targetNames={en:'English',ar:'Modern Standard Arabic',es:'Spanish',pt:'Portuguese'};
 const sourceNames={fr:'French',en:'English',ar:'Modern Standard Arabic',es:'Spanish',pt:'Portuguese'};
 
+async function enqueueTranslation(env, item, locale, errorCode='WAITING_AI') {
+  if (!env.DB || !item?.id || locale === (item.source_language || 'fr')) return;
+  const now = new Date().toISOString();
+  await env.DB.prepare("INSERT INTO translation_queue(id,content_id,locale,status,attempts,next_retry_at,last_error,created_at,updated_at) VALUES(?,?,?,?,0,?,?,?,?) ON CONFLICT(content_id,locale) DO UPDATE SET status=CASE WHEN translation_queue.status='ready' THEN 'ready' ELSE 'waiting_ai' END,last_error=excluded.last_error,updated_at=excluded.updated_at").bind(crypto.randomUUID(), item.id, locale, 'waiting_ai', now, errorCode, now, now).run().catch(() => {});
+}
+
 export const translationChunks = (value, maximum = 1400) => {
   const text = String(value || '').trim();
   if (!text) return [];
@@ -87,6 +93,7 @@ async function storeTranslation(env,locale,item,body=''){
     await env.DB.prepare('INSERT INTO content_translations(content_id,locale,title,excerpt,body,summary,ai_disclosure,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(content_id,locale) DO UPDATE SET title=excluded.title,excerpt=excluded.excerpt,body=CASE WHEN excluded.body<>\'\' THEN excluded.body ELSE content_translations.body END,updated_at=excluded.updated_at').bind(item.id,locale,item.title,item.excerpt,body,'',locale==='ar'?'ترجمة آلية أعدتها تاموسني.':'Machine translation prepared by TAMUSNI.',now,now).run();
   }
   await env.DB.prepare("INSERT INTO content_translation_status(content_id,locale,status,error_code,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(content_id,locale) DO UPDATE SET status=excluded.status,error_code=NULL,updated_at=excluded.updated_at").bind(item.id,locale,'ready',null,now).run();
+  await env.DB.prepare("UPDATE translation_queue SET status='ready',last_error=NULL,lease_expires_at=NULL,updated_at=? WHERE content_id=? AND locale=?").bind(now,item.id,locale).run().catch(()=>{});
 }
 
 export async function localizeRows(context,locale,rows){
@@ -100,7 +107,7 @@ export async function localizeRows(context,locale,rows){
         await storeTranslation(context.env,locale,item);
         for(const row of rows)if(row.id===item.id){row.localized_title=item.title;row.localized_excerpt=item.excerpt;}
       }
-    }catch(error){console.error('public_list_translation_failed',locale,error);break;}
+    }catch(error){await Promise.all(missing.slice(start,start+8).map(item=>enqueueTranslation(context.env,item,locale,String(error?.message||'AI_UNAVAILABLE').slice(0,160))));console.error('public_list_translation_failed',locale,error);break;}
   }
   return rows;
 }
@@ -109,9 +116,9 @@ export async function localizeArticle(context,locale,item,translation){
   if(locale===item.source_language||locale==='fr')return translation||item;
   // A public request must never turn an incomplete machine translation into
   // an indexed page. Translation jobs publish only after their own checks.
-  if(!translation)return null;
+  if(!translation){await enqueueTranslation(context.env,item,locale,'TRANSLATION_MISSING');return null;}
   if(translation?.title&&usableArticleTranslation(item,translation))return translation;
-  if(!context.env.AI)return translation||null;
+  if(!context.env.AI){await enqueueTranslation(context.env,item,locale,'AI_UNAVAILABLE');return translation||null;}
   try{
     let title=translation?.title||'';let excerpt=translation?.excerpt||'';
     if(!title){
@@ -125,5 +132,5 @@ export async function localizeArticle(context,locale,item,translation){
     const translatedBody=(await Promise.all(chunks.map(text=>translateArticleChunk(context.env,locale,text,item.source_language||'fr')))).join('\n\n');
     await storeTranslation(context.env,locale,{id:item.id,title,excerpt},translatedBody);
     return {title,excerpt,body:translatedBody,summary:''};
-  }catch(error){await context.env.DB.prepare("INSERT INTO content_translation_status(content_id,locale,status,error_code,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(content_id,locale) DO UPDATE SET status=excluded.status,error_code=excluded.error_code,updated_at=excluded.updated_at").bind(item.id,locale,'failed',String(error?.message||'TRANSLATION_FAILED').slice(0,160),new Date().toISOString()).run().catch(()=>{});console.error('public_article_translation_failed',locale,item.slug,error);return translation||null;}
+  }catch(error){const code=String(error?.message||'TRANSLATION_FAILED').slice(0,160);await context.env.DB.prepare("INSERT INTO content_translation_status(content_id,locale,status,error_code,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(content_id,locale) DO UPDATE SET status=excluded.status,error_code=excluded.error_code,updated_at=excluded.updated_at").bind(item.id,locale,'failed',code,new Date().toISOString()).run().catch(()=>{});await enqueueTranslation(context.env,item,locale,code);console.error('public_article_translation_failed',locale,item.slug,error);return translation||null;}
 }

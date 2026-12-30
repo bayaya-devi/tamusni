@@ -14,7 +14,7 @@ export async function onRequestGet(context) {
     context.env.DB.prepare("SELECT t.slug,t.name FROM tags t JOIN content_tags ct ON ct.tag_id=t.id WHERE ct.content_id=? ORDER BY t.name").bind(item.id).all(),
     context.env.DB.prepare("SELECT event_date,title,description FROM content_timeline_events WHERE content_id=? ORDER BY position,event_date").bind(item.id).all(),
     context.env.DB.prepare("SELECT reaction,COUNT(*) AS count FROM reactions WHERE content_id=? GROUP BY reaction").bind(item.id).all(),
-    context.env.DB.prepare("SELECT c.id,c.body,c.created_at,u.name FROM comments c JOIN users u ON u.id=c.user_id WHERE c.content_id=? AND c.status='approved' ORDER BY c.created_at DESC LIMIT 50").bind(item.id).all(),
+    context.env.DB.prepare("SELECT c.id,c.body,c.parent_id,c.created_at,c.edited_at,u.name,COUNT(DISTINCT cl.user_id) AS likes FROM comments c JOIN users u ON u.id=c.user_id LEFT JOIN comment_likes cl ON cl.comment_id=c.id WHERE c.content_id=? AND c.status='approved' AND c.visibility='visible' AND c.deleted_at IS NULL GROUP BY c.id ORDER BY c.created_at ASC LIMIT 50").bind(item.id).all(),
     context.env.DB.prepare("SELECT DISTINCT r.slug,r.type,r.title,r.excerpt,r.category,r.published_at FROM content_items r JOIN content_tags rt ON rt.content_id=r.id JOIN content_tags current ON current.tag_id=rt.tag_id WHERE current.content_id=? AND r.id<>? AND r.status='published' ORDER BY r.published_at DESC LIMIT 4").bind(item.id, item.id).all(),
     context.env.DB.prepare("SELECT position,after_paragraph,url,caption,alt_text,credit FROM content_media WHERE content_id=? ORDER BY position ASC LIMIT 2").bind(item.id).all().catch(() => ({ results: [] }))
   ]);
