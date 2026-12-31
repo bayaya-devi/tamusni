@@ -20,7 +20,7 @@ export async function onRequestGet(context) {
 export async function onRequestPatch(context) {
   if (!sameOrigin(context.request)) return json({ error: "Origine refusée." }, 403);
   const admin = await requireAdmin(context); if (!admin) return json({ error: "Accès réservé à l’administration." }, 403);
-  const body = await readBody(context), id = cleanText(body.id, 160), status = cleanText(body.status, 20), action = cleanText(body.action, 20), reason = cleanText(body.reason, 1000);
+  const body = await readBody(context.request), id = cleanText(body.id, 160), status = cleanText(body.status, 20), action = cleanText(body.action, 20), reason = cleanText(body.reason, 1000);
   if (!id || (!moderationStatuses.has(status) && !visibilityActions.has(action))) return json({ error: "Modification invalide." }, 400);
   const now = new Date().toISOString();
   if (action === "suspend_user") {

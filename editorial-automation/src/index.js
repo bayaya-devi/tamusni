@@ -315,11 +315,15 @@ async function qualityGate(env, publication, bundle, type) {
 }
 
 async function generateImage(env, publication, slug) {
+  if(plainText(publication.imagePrompt, 1500).length < 60) throw new Error("SUBJECT_IMAGE_PROMPT_REQUIRED");
   const prompt = `${plainText(publication.imagePrompt, 1500)}. Premium technology news editorial image, realistic lighting, restrained navy blue and silver palette, landscape composition, no words, no letters, no logos, no watermark. Strictly non-figurative: no humans, faces, animals, statues, busts, idols, nudity, alcohol, gambling, religious imagery or unnecessary violence. Use only relevant technology, infrastructure, instruments, architecture, satellites, circuits, data centers, abstract scientific visualizations, landscapes or non-humanoid machines.`;
   const result = await env.AI.run(IMAGE_MODEL, { prompt, steps: 6 });
   const base64 = String(result?.image || "").replace(/^data:image\/[^;]+;base64,/, "");
   if (base64.length < 10_000 || base64.length > 1_500_000 || !/^[A-Za-z0-9+/=]+$/.test(base64)) throw new Error("IMAGE_GENERATION_FAILED");
-  return { key: `${slug}-${crypto.randomUUID().slice(0, 8)}.jpg`, base64, contentType: "image/jpeg", alt: plainText(publication.translations.fr.title, 180), disclosure: "Illustration éditoriale générée par intelligence artificielle ; elle ne constitue pas une photographie documentaire." };
+  const signature=atob(base64.slice(0,12));
+  const png=signature.startsWith("\x89PNG\r\n\x1a\n"), jpeg=signature.startsWith("\xff\xd8\xff");
+  if(!png&&!jpeg)throw new Error("INVALID_IMAGE_SIGNATURE");
+  return { key: `${slug}-${crypto.randomUUID().slice(0, 8)}.${png?"png":"jpg"}`, base64, contentType: png?"image/png":"image/jpeg", alt: plainText(publication.translations.fr.title, 180), disclosure: "Illustration éditoriale générée par intelligence artificielle ; elle ne constitue pas une photographie documentaire." };
 }
 
 function scheduledAtSix(date, clock) {

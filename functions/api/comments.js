@@ -11,8 +11,9 @@ export async function onRequestGet(context) {
   const parent = cleanText(url.searchParams.get("parentId"), 160);
   const condition = parent ? "c.parent_id=?" : "c.parent_id IS NULL";
   const bindings = parent ? [contentId,parent] : [contentId];
+  const session = context.request.headers.has("cookie") ? await requireSession(context) : null;
   const [items, total] = await Promise.all([
-    context.env.DB.prepare(`SELECT c.id,c.content_id,c.parent_id,c.body,c.language,c.created_at,c.updated_at,c.edited_at,u.name,(SELECT COUNT(*) FROM comment_likes WHERE comment_id=c.id) AS likes,(SELECT COUNT(*) FROM comments r WHERE r.parent_id=c.id AND r.status='approved' AND r.visibility='visible' AND r.deleted_at IS NULL) AS replies FROM comments c JOIN users u ON u.id=c.user_id WHERE c.content_id=? AND ${condition} AND c.status='approved' AND c.visibility='visible' AND c.deleted_at IS NULL ORDER BY c.created_at ASC,c.id ASC LIMIT ? OFFSET ?`).bind(...bindings,limit,offset).all(),
+    context.env.DB.prepare(`SELECT c.id,c.content_id,c.parent_id,c.body,c.language,c.created_at,c.updated_at,c.edited_at,u.name,CASE WHEN c.user_id=? THEN 1 ELSE 0 END AS owned,(SELECT COUNT(*) FROM comment_likes WHERE comment_id=c.id) AS likes,(SELECT COUNT(*) FROM comments r WHERE r.parent_id=c.id AND r.status='approved' AND r.visibility='visible' AND r.deleted_at IS NULL) AS replies FROM comments c JOIN users u ON u.id=c.user_id WHERE c.content_id=? AND ${condition} AND c.status='approved' AND c.visibility='visible' AND c.deleted_at IS NULL ORDER BY c.created_at ASC,c.id ASC LIMIT ? OFFSET ?`).bind(session?.sub || '',...bindings,limit,offset).all(),
     context.env.DB.prepare(`SELECT COUNT(*) AS count FROM comments c WHERE c.content_id=? AND ${condition} AND c.status='approved' AND c.visibility='visible' AND c.deleted_at IS NULL`).bind(...bindings).first()
   ]);
   return json({ items: items.results || [], page, limit, total: Number(total?.count || 0) });
@@ -49,7 +50,7 @@ export async function onRequestPost(context) {
 export async function onRequestPatch(context) {
   if (!sameOrigin(context.request)) return json({ error: "Origine refusée." }, 403);
   const session = await requireSession(context); if (!session) return json({ error: "Connexion requise." }, 401);
-  const body = await readBody(context), id = cleanText(body.id, 160), next = cleanText(body.body, 2000), comment = await getComment(context, id);
+  const body = await readBody(context.request), id = cleanText(body.id, 160), next = cleanText(body.body, 2000), comment = await getComment(context, id);
   if (!id || next.length < 3) return json({ error: "Commentaire invalide." }, 400);
   if (!comment || comment.user_id !== session.sub || comment.deleted_at) return json({ error: "Commentaire introuvable." }, 404);
   if (Date.now() - Date.parse(comment.created_at) > 24 * 60 * 60_000) return json({ error: "La période de modification est dépassée." }, 409);
@@ -59,7 +60,7 @@ export async function onRequestPatch(context) {
 export async function onRequestDelete(context) {
   if (!sameOrigin(context.request)) return json({ error: "Origine refusée." }, 403);
   const session = await requireSession(context); if (!session) return json({ error: "Connexion requise." }, 401);
-  const body = await readBody(context), id = cleanText(body.id, 160), comment = await getComment(context, id);
+  const body = await readBody(context.request), id = cleanText(body.id, 160), comment = await getComment(context, id);
   if (!comment || comment.user_id !== session.sub) return json({ error: "Commentaire introuvable." }, 404);
   const now = new Date().toISOString(); await context.env.DB.prepare("UPDATE comments SET body='',deleted_at=?,updated_at=?,status='rejected' WHERE id=? AND user_id=?").bind(now, now, id, session.sub).run(); return json({ ok: true });
 }

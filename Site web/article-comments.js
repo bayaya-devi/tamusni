@@ -9,6 +9,13 @@
     es:['Más comentarios','Ver respuestas','Ocultar respuestas','Responder','Me gusta','Denunciar','Inicia sesión para enviar tu comentario.','Más tarde','Iniciar sesión','Crear cuenta','Cargar más','Comentario publicado.'],
     pt:['Mais comentários','Ver respostas','Ocultar respostas','Responder','Gosto','Denunciar','Inicie sessão para enviar o comentário.','Mais tarde','Iniciar sessão','Criar conta','Carregar mais','Comentário publicado.']
   }[locale]||[];
+  const ownerLabels={
+    fr:['Modifier','Supprimer','Enregistrer','Annuler','Supprimer ce commentaire ?'],
+    en:['Edit','Delete','Save','Cancel','Delete this comment?'],
+    ar:['تعديل','حذف','حفظ','إلغاء','هل تريد حذف هذا التعليق؟'],
+    es:['Editar','Eliminar','Guardar','Cancelar','¿Eliminar este comentario?'],
+    pt:['Editar','Eliminar','Guardar','Cancelar','Eliminar este comentário?']
+  }[locale]||[];
   const list=section.querySelector('[data-comments-list]'), form=section.querySelector('form'), message=section.querySelector('.comments-message'), input=form.elements.body;
   const key='tamusni:comment-draft:'+contentId;
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -25,12 +32,41 @@
     dialog.innerHTML='<p>'+esc(labels[6])+'</p><div><button type="button">'+esc(labels[7])+'</button> <a class="primary-button" href="/'+locale+'/connexion/?next='+encodeURIComponent(next)+'">'+esc(labels[8])+'</a> <a href="/'+locale+'/inscription/?next='+encodeURIComponent(next)+'">'+esc(labels[9])+'</a></div>';
     section.append(dialog);dialog.querySelector('button').onclick=()=>dialog.close();dialog.addEventListener('close',()=>{dialog.remove();input.focus();},{once:true});dialog.showModal();
   }
+  function editComment(item){
+    const dialog=document.createElement('dialog');dialog.className='comment-login-dialog';
+    const editor=document.createElement('form');editor.className='comments-form';
+    const label=document.createElement('label');label.textContent=ownerLabels[0];
+    const field=document.createElement('textarea');field.value=item.body;field.minLength=3;field.maxLength=2000;field.required=true;label.append(field);
+    const save=document.createElement('button');save.type='submit';save.textContent=ownerLabels[2];save.className='primary-button';
+    const cancel=document.createElement('button');cancel.type='button';cancel.textContent=ownerLabels[3];cancel.onclick=()=>dialog.close();
+    const error=document.createElement('p');error.setAttribute('role','status');
+    editor.append(label,save,cancel,error);dialog.append(editor);section.append(dialog);
+    editor.onsubmit=async e=>{e.preventDefault();save.disabled=true;try{
+      await request('/api/comments',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,body:field.value})});
+      dialog.close();list.replaceChildren();load(list,null,1);
+    }catch(err){error.textContent=err.message;}finally{save.disabled=false;}};
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();field.focus();
+  }
+  async function deleteComment(item){
+    if(!confirm(ownerLabels[4]))return;
+    try{
+      await request('/api/comments',{method:'DELETE',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id})});
+      list.replaceChildren();load(list,null,1);
+    }catch(err){message.textContent=err.message;}
+  }
   function renderItem(item,container){
     const el=document.createElement('article');el.className='comment-item';
     el.innerHTML='<header><strong>'+esc(item.name)+'</strong><time>'+esc(new Date(item.created_at).toLocaleDateString(locale))+'</time></header><p>'+esc(item.body)+'</p><footer><button data-reply>'+esc(labels[3])+'</button><button data-like>'+esc(labels[4])+' '+Number(item.likes||0)+'</button><button data-report>'+esc(labels[5])+'</button></footer><div data-replies></div>';
     el.querySelector('[data-reply]').onclick=()=>{parentId=item.id;message.textContent=labels[3]+' · '+item.name;input.focus();};
-    el.querySelector('[data-like]').onclick=async e=>{try{const r=await send('/api/comments',{action:'like',commentId:item.id});e.currentTarget.textContent=labels[4]+' '+r.likes;}catch(error){if(error.status===401)login();else message.textContent=error.message;}};
+    const like=el.querySelector('[data-like]');
+    like.onclick=async()=>{try{const r=await send('/api/comments',{action:'like',commentId:item.id});like.textContent=labels[4]+' '+r.likes;like.setAttribute('aria-pressed',String(r.liked));}catch(error){if(error.status===401)login();else message.textContent=error.message;}};
     el.querySelector('[data-report]').onclick=async()=>{const reason=prompt(labels[5]);if(!reason)return;try{await send('/api/reports',{targetType:'comment',targetId:item.id,reason});message.textContent='OK';}catch(error){if(error.status===401)login();else message.textContent=error.message;}};
+    if(item.owned){
+      const footer=el.querySelector('footer');
+      const edit=document.createElement('button');edit.type='button';edit.textContent=ownerLabels[0];edit.onclick=()=>editComment(item);
+      const remove=document.createElement('button');remove.type='button';remove.textContent=ownerLabels[1];remove.onclick=()=>deleteComment(item);
+      footer.append(edit,remove);
+    }
     if(item.replies){
       const button=document.createElement('button'), replies=el.querySelector('[data-replies]');let loaded=false,replyPage=1;
       button.textContent=labels[1]+' ('+item.replies+')';el.append(button);replies.hidden=true;

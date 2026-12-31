@@ -2,7 +2,7 @@
   var form=document.querySelector('[data-auth-form]');
   if(!form)return;
   var message=document.getElementById('form-message');
-  var isSignup=location.pathname.indexOf('/inscription/')===0;
+  var isSignup=/^\/(fr|ar|en|es|pt)\/inscription\//.test(location.pathname);
 
   form.querySelectorAll('input[type="password"]').forEach(function(input){var wrap=input.parentElement;wrap.classList.add('password-control');var toggle=document.createElement('button');toggle.type='button';toggle.className='password-toggle';toggle.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>';toggle.setAttribute('aria-label','Afficher le mot de passe');toggle.setAttribute('title','Afficher le mot de passe');toggle.onclick=function(){var visible=input.type==='text';input.type=visible?'password':'text';var label=visible?'Afficher le mot de passe':'Masquer le mot de passe';toggle.setAttribute('aria-label',label);toggle.setAttribute('title',label)};wrap.appendChild(toggle)});
 
