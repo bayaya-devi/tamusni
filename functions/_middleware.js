@@ -1,5 +1,6 @@
 import { requireAdmin, requireContributor } from "./_lib/auth.js";
 import { locales, publicResponse, roleResponse } from "./_lib/public-frontend.js";
+import { publicResponseWithFallback } from "./_lib/public-read-fallback.js";
 
 const preferredLocale=request=>{
   const language=(request.headers.get('accept-language')||'fr').split(',')[0].split('-')[0].toLowerCase();
@@ -10,6 +11,8 @@ export async function onRequest(context){
   const requestUrl=new URL(context.request.url);
   const pathname=requestUrl.pathname;
   const readable=context.request.method==='GET'||context.request.method==='HEAD';
+  // Snapshots are accessible only through the anonymous public read fallback.
+  if(pathname.startsWith('/offline-public/'))return new Response('Not found',{status:404});
   const canonicalOrigin=(context.env.PUBLIC_SITE_URL||'').replace(/\/$/,'');
   const canonicalHost=canonicalOrigin?new URL(canonicalOrigin).host:'';
 
@@ -50,7 +53,7 @@ export async function onRequest(context){
       const locale=match[1];const rest=match[2]||'';
       const path=rest&&!rest.endsWith('/')?`${rest}/`:rest;
       if(rest&&!rest.endsWith('/')&&!rest.includes('.'))return Response.redirect(new URL(`/${locale}/${path}${requestUrl.search}`,requestUrl.origin),308);
-      const rendered=await publicResponse(context,locale,path);
+      const rendered=await publicResponseWithFallback(context,locale,path,publicResponse);
       if(rendered)return rendered;
     }
     const legacy=pathname.match(/^\/(intelligence-artificielle|innovation|robotique|cybersecurite|espace|articles\/[^/]+|a-propos|contact|methodologie-editoriale|politique-ia|politique-corrections|mentions-legales|confidentialite|cookies|conditions-utilisation|mon-espace|business(?:\/espace)?)\/?$/);
