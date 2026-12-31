@@ -19,6 +19,12 @@ export async function onRequestPost(context) {
     const body = await readBody(context.request); const campaignId = cleanText(body.campaignId,100); const provider = body.provider === "paypal" ? "paypal" : body.provider === "stripe" ? "stripe" : "";
     const locale = ["fr","ar","en","es","pt"].includes(body.locale) ? body.locale : "fr";
     if (!campaignId || !provider) return json({ error:"Paiement invalide." },400);
+    // Live checkout requires a separate, explicit operator approval.
+    if (String(context.env.BUSINESS_LIVE_PAYMENTS_APPROVED).toLowerCase() !== "true" &&
+      (provider === "stripe" && /^sk_live_/.test(context.env.STRIPE_SECRET_KEY || "") ||
+       provider === "paypal" && context.env.PAYPAL_ENV === "live")) {
+      return json({error:"Le paiement réel n’est pas activé."},503);
+    }
     const campaign = await context.env.DB.prepare("SELECT c.*,bp.verification_status FROM business_campaigns c JOIN business_profiles bp ON bp.user_id=c.business_user_id WHERE c.id=? AND c.business_user_id=?").bind(campaignId,session.sub).first();
     if (!campaign) return json({ error:"Campagne introuvable." },404);
     if (campaign.verification_status !== "verified" || campaign.status !== "awaiting_payment") return json({ error:"Cette campagne n’est pas payable." },409);

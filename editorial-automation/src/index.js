@@ -7,6 +7,7 @@ import { claimNextJob, completeJob, ensureJob, retryJob } from "../../automation
 import { notifyContentSubscribers } from "../../functions/_lib/push.js";
 import { processCampaigns as processBusinessCampaigns } from "../../business-automation/src/index.js";
 import { runNervousCycle } from "../../functions/_lib/nervous-service.js";
+import { processTranslationQueue } from "../../functions/_lib/public-localization.js";
 import { EDITORIAL_LOCALES } from "../../functions/_lib/translation-policy.js";
 
 const TEXT_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
@@ -665,6 +666,9 @@ const worker = {
     ctx.waitUntil(runNervousCycle(env, new Date(controller.scheduledTime)).catch(error => {
       console.error("nervous_system_schedule_failed", error);
       throw error;
+    }));
+    ctx.waitUntil(processTranslationQueue(env).catch(error => {
+      console.error("translation_queue_failed", String(error?.message || error).slice(0,160));
     }));
   },
   async fetch(request, env) {

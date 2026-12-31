@@ -11,7 +11,7 @@ export async function onRequestPost(context) {
     if (!comment) return json({ error: "Commentaire introuvable." }, 404);
     try { await context.env.DB.prepare("INSERT INTO comment_reports(id,comment_id,reporter_user_id,reason,details,created_at) VALUES(?,?,?,?,?,?)").bind(id, targetId, session.sub, reason, details, now).run(); }
     catch { return json({ error: "Vous avez déjà signalé ce commentaire." }, 409); }
-    await context.env.DB.prepare("UPDATE comments SET status='reported',report_count=report_count+1,updated_at=? WHERE id=?").bind(now, targetId).run();
+    await context.env.DB.prepare("UPDATE comments SET report_count=report_count+1,updated_at=? WHERE id=?").bind(now, targetId).run();
   } else {
     await context.env.DB.prepare("INSERT INTO reports(id,reporter_user_id,target_type,target_id,reason,details,status,created_at) VALUES(?,?,?,?,?,?,?,?)").bind(id, session.sub, targetType, targetId, reason, details, "open", now).run();
   }

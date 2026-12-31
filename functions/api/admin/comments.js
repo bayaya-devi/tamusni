@@ -6,12 +6,15 @@ const visibilityActions = new Set(["hide", "delete", "restore", "suspend_user"])
 export async function onRequestGet(context) {
   const admin = await requireAdmin(context); if (!admin) return json({ error: "Accès réservé à l’administration." }, 403);
   const url = new URL(context.request.url), status = cleanText(url.searchParams.get("status"), 20), query = cleanText(url.searchParams.get("q"), 120);
+  const page = Math.max(1, Math.min(100000, Math.floor(Number(url.searchParams.get('page')) || 1)));
   const where = ["1=1"], binds = [];
-  if (moderationStatuses.has(status)) { where.push("c.status=?"); binds.push(status); }
-  else { where.push("c.status IN ('pending','reported')"); }
+  if (status === 'reported') { where.push("(c.status='reported' OR EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id=c.id AND r.status='open'))"); }
+  else if (moderationStatuses.has(status)) { where.push("c.status=?"); binds.push(status); }
+  else if (status !== 'all') { where.push("(c.status IN ('pending','reported') OR EXISTS (SELECT 1 FROM comment_reports r WHERE r.comment_id=c.id AND r.status='open'))"); }
   if (query) { where.push("(c.body LIKE ? OR u.name LIKE ? OR cnt.title LIKE ?)"); const q=`%${query}%`; binds.push(q,q,q); }
-  const result = await context.env.DB.prepare(`SELECT c.id,c.content_id,c.parent_id,c.body,c.status,c.visibility,c.created_at,c.updated_at,c.report_count,u.name,u.email,cnt.title FROM comments c JOIN users u ON u.id=c.user_id JOIN content_items cnt ON cnt.id=c.content_id WHERE ${where.join(" AND ")} ORDER BY CASE c.status WHEN 'reported' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END,c.created_at DESC LIMIT 200`).bind(...binds).all();
-  return json({ items: result.results || [] });
+  const result = await context.env.DB.prepare(`SELECT c.id,c.content_id,c.parent_id,c.body,c.status,c.visibility,c.created_at,c.updated_at,c.report_count,u.name,cnt.title,cnt.slug FROM comments c JOIN users u ON u.id=c.user_id JOIN content_items cnt ON cnt.id=c.content_id WHERE ${where.join(" AND ")} ORDER BY c.created_at DESC,c.id DESC LIMIT 51 OFFSET ?`).bind(...binds,(page-1)*50).all();
+  const rows=result.results||[];
+  return json({ items: rows.slice(0,50), page, hasMore:rows.length>50 });
 }
 
 export async function onRequestPatch(context) {
@@ -31,6 +34,7 @@ export async function onRequestPatch(context) {
   if (visibilityActions.has(action)) {
     const visibility = action === "hide" ? "hidden" : action === "delete" ? "deleted" : "visible";
     await context.env.DB.prepare("UPDATE comments SET visibility=?,deleted_at=CASE WHEN ?='deleted' THEN ? ELSE NULL END,updated_at=? WHERE id=?").bind(visibility, visibility, visibility === "deleted" ? now : null, now, id).run();
+    await context.env.DB.prepare("UPDATE comment_reports SET status='closed' WHERE comment_id=? AND status IN ('open','reviewing')").bind(id).run();
   }
   await context.env.DB.prepare("INSERT INTO comment_moderation_actions(id,comment_id,admin_user_id,action,reason,created_at) VALUES(?,?,?,?,?,?)").bind(crypto.randomUUID(), id, admin.sub, status || action, reason, now).run();
   await context.env.DB.prepare("INSERT INTO admin_audit_log(id,admin_user_id,action,target_type,target_id,metadata,created_at) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),admin.sub,"comment.moderate","comment",id,JSON.stringify({status,action,reason}),now).run();

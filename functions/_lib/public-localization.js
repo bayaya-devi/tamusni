@@ -1,6 +1,6 @@
 import { applyEditorialOutline } from './editorial-outlines.js';
 
-const targetNames={en:'English',ar:'Modern Standard Arabic',es:'Spanish',pt:'Portuguese'};
+const targetNames={fr:'French',en:'English',ar:'Modern Standard Arabic',es:'Spanish',pt:'Portuguese'};
 const sourceNames={fr:'French',en:'English',ar:'Modern Standard Arabic',es:'Spanish',pt:'Portuguese'};
 
 async function enqueueTranslation(env, item, locale, errorCode='WAITING_AI') {
@@ -29,7 +29,7 @@ const usableArticleTranslation = (item, translation) => {
   if (!translation?.body) return false;
   const sourceLength = String(item?.body || '').trim().length;
   if (item?.slug === 'histoire-anthropic-creation-evolution-claude') return String(translation.body).trim().length >= Math.floor(sourceLength * 0.9);
-  return !sourceLength || String(translation.body).trim().length >= Math.max(1200, Math.floor(sourceLength * 0.55));
+  return !sourceLength || String(translation.body).trim().length >= Math.min(sourceLength, Math.max(120, Math.floor(sourceLength * 0.55)));
 };
 
 function parseModelJson(result){
@@ -133,4 +133,38 @@ export async function localizeArticle(context,locale,item,translation){
     await storeTranslation(context.env,locale,{id:item.id,title,excerpt},translatedBody);
     return {title,excerpt,body:translatedBody,summary:''};
   }catch(error){const code=String(error?.message||'TRANSLATION_FAILED').slice(0,160);await context.env.DB.prepare("INSERT INTO content_translation_status(content_id,locale,status,error_code,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(content_id,locale) DO UPDATE SET status=excluded.status,error_code=excluded.error_code,updated_at=excluded.updated_at").bind(item.id,locale,'failed',code,new Date().toISOString()).run().catch(()=>{});await enqueueTranslation(context.env,item,locale,code);console.error('public_article_translation_failed',locale,item.slug,error);return translation||null;}
+}
+
+// A single leased job per tick keeps the existing Workers AI workload bounded.
+// Failed work stays in D1 and can be retried after the provider recovers.
+export async function processTranslationQueue(env) {
+  if (!env.DB || !env.AI) return { status:'unavailable' };
+  const now=new Date().toISOString(), lease=new Date(Date.now()+30*60_000).toISOString(), owner=crypto.randomUUID();
+  const job=await env.DB.prepare(`UPDATE translation_queue SET status='running',claimed_by=?,lease_expires_at=?,attempts=attempts+1,updated_at=?
+    WHERE id=(SELECT q.id FROM translation_queue q JOIN content_items c ON c.id=q.content_id
+      WHERE c.status='published' AND c.published_at<=? AND q.locale<>COALESCE(c.source_language,'fr')
+      AND ((q.status IN ('pending','waiting_ai') AND (q.next_retry_at IS NULL OR q.next_retry_at<=?))
+      OR (q.status='running' AND q.lease_expires_at<=?)) ORDER BY q.created_at,q.id LIMIT 1)
+    RETURNING id,content_id,locale,attempts`).bind(owner,lease,now,now,now,now).first();
+  if(!job)return {status:'idle'};
+  try {
+    const item=await env.DB.prepare('SELECT id,slug,title,excerpt,body,source_language FROM content_items WHERE id=?').bind(job.content_id).first();
+    if(!item || !targetNames[job.locale])throw new Error('INVALID_TRANSLATION_JOB');
+    const batch=await translateBatch(env,job.locale,[item],item.source_language||'fr');
+    if(!batch.length)throw new Error('INVALID_TRANSLATED_METADATA');
+    const chunks=translationChunks(item.body);
+    const translated=[];
+    for(const chunk of chunks)translated.push(await translateArticleChunk(env,job.locale,chunk,item.source_language||'fr'));
+    const body=translated.join('\n\n');
+    if(!body || !usableArticleTranslation(item,{body}))throw new Error('INCOMPLETE_TRANSLATION');
+    const current=await env.DB.prepare("SELECT id FROM translation_queue WHERE id=? AND claimed_by=? AND status='running' AND lease_expires_at>?").bind(job.id,owner,new Date().toISOString()).first();
+    if(!current)throw new Error('LEASE_EXPIRED');
+    await storeTranslation(env,job.locale,batch[0],body);
+    return {status:'ready',contentId:job.content_id,locale:job.locale};
+  } catch(error) {
+    const retry=new Date(Date.now()+Math.min(24*3600_000,15*60_000*2**Math.min(Number(job.attempts)||1,7))).toISOString();
+    await env.DB.prepare("UPDATE translation_queue SET status='waiting_ai',last_error=?,next_retry_at=?,claimed_by=NULL,lease_expires_at=NULL,updated_at=? WHERE id=? AND claimed_by=?")
+      .bind(String(error?.message||'TRANSLATION_FAILED').slice(0,160),retry,new Date().toISOString(),job.id,owner).run();
+    return {status:'waiting_ai',contentId:job.content_id,locale:job.locale};
+  }
 }
