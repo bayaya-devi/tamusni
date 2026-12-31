@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { BUSINESS_PRICE_PER_DAY_CENTS, businessRedirect, safeBusinessUrl, validateBusinessCampaign, validateBusinessProfile } from "../functions/_lib/business-core.js";
 import { processCampaigns } from "../business-automation/src/index.js";
+import { markBusinessPaymentPaid } from "../functions/_lib/business-payments.js";
 
 test("business pricing is calculated server-side",()=>{
   const result=validateBusinessCampaign({campaignType:"sponsored_distribution",contentType:"innovation",title:"Une campagne TAMUSNI",shortDescription:"Une présentation suffisamment précise.",detailedDescription:"Une description détaillée, factuelle et assez longue pour permettre une validation éditoriale correcte.",destinationUrl:"https://example.com/offer",industry:"Technology",objective:"Faire connaître une innovation",audience:["Décideurs"],countries:["MA"],languages:["fr"],durationDays:12,startMode:"immediate"});
@@ -36,4 +37,14 @@ test("business scheduler activates, completes and consolidates independently",as
   assert.ok(statements.some((item)=>item.sql.includes("SET status='active'")));
   assert.ok(statements.some((item)=>item.sql.includes("SET status='completed'")));
   assert.ok(statements.some((item)=>item.sql.includes("impressions_consolidated=impressions_provisional")));
+});
+
+test("repeated payment confirmation does not write again",async()=>{
+  const result=await markBusinessPaymentPaid({}, {id:"payment",status:"paid"}, "provider");
+  assert.equal(result.changed,false);
+});
+
+test("payment confirmation rejects a mismatched server amount",async()=>{
+  const db={prepare(){return {bind(){return {async first(){return {id:"campaign",status:"awaiting_payment",price_cents:200,currency:"EUR"};}};}};}};
+  await assert.rejects(markBusinessPaymentPaid(db,{id:"payment",campaign_id:"campaign",amount_cents:100,currency:"EUR",status:"pending"},"provider"),/PAYMENT_AMOUNT_MISMATCH/);
 });

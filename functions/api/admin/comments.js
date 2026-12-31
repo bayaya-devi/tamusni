@@ -33,7 +33,7 @@ export async function onRequestPatch(context) {
   if (moderationStatuses.has(status)) await context.env.DB.prepare("UPDATE comments SET status=?,updated_at=? WHERE id=?").bind(status, now, id).run();
   if (visibilityActions.has(action)) {
     const visibility = action === "hide" ? "hidden" : action === "delete" ? "deleted" : "visible";
-    await context.env.DB.prepare("UPDATE comments SET visibility=?,deleted_at=CASE WHEN ?='deleted' THEN ? ELSE NULL END,updated_at=? WHERE id=?").bind(visibility, visibility, visibility === "deleted" ? now : null, now, id).run();
+    await context.env.DB.prepare("UPDATE comments SET visibility=?,status=CASE WHEN ?='visible' THEN 'approved' ELSE status END,deleted_at=CASE WHEN ?='deleted' THEN ? ELSE NULL END,updated_at=? WHERE id=?").bind(visibility, visibility, visibility, visibility === "deleted" ? now : null, now, id).run();
     await context.env.DB.prepare("UPDATE comment_reports SET status='closed' WHERE comment_id=? AND status IN ('open','reviewing')").bind(id).run();
   }
   await context.env.DB.prepare("INSERT INTO comment_moderation_actions(id,comment_id,admin_user_id,action,reason,created_at) VALUES(?,?,?,?,?,?)").bind(crypto.randomUUID(), id, admin.sub, status || action, reason, now).run();
