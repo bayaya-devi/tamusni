@@ -75,7 +75,7 @@ async function translateArticleChunk(env, locale, text, sourceLanguage) {
     return '';
   };
   const raw = toText(rawResult);
-  const parsed = parseModelJson({ response: raw });
+  const parsed = parseModelJson(result) || parseModelJson({ response: raw });
   const direct = typeof raw === 'string' ? raw.replace(/^```(?:json)?\s*|\s*```$/g, '').trim() : '';
   let translated = String(parsed?.translation || '').trim();
   if (!translated && direct) {
@@ -150,16 +150,40 @@ export async function processTranslationQueue(env) {
   try {
     const item=await env.DB.prepare('SELECT id,slug,title,excerpt,body,source_language FROM content_items WHERE id=?').bind(job.content_id).first();
     if(!item || !targetNames[job.locale])throw new Error('INVALID_TRANSLATION_JOB');
-    const batch=await translateBatch(env,job.locale,[item],item.source_language||'fr');
-    if(!batch.length)throw new Error('INVALID_TRANSLATED_METADATA');
-    const chunks=translationChunks(item.body);
-    const translated=[];
-    for(const chunk of chunks)translated.push(await translateArticleChunk(env,job.locale,chunk,item.source_language||'fr'));
-    const body=translated.join('\n\n');
-    if(!body || !usableArticleTranslation(item,{body}))throw new Error('INCOMPLETE_TRANSLATION');
+    const hashBytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([item.title,item.excerpt,item.body,item.source_language])));
+    const sourceHash=[...new Uint8Array(hashBytes)].map(v=>v.toString(16).padStart(2,'0')).join('');
+    const chunks=String(item.body||'').split(/\n\s*\n/u).flatMap(part=>translationChunks(part));
+    if(!chunks.length)throw new Error('EMPTY_SOURCE');
+    const saved=await env.DB.prepare('SELECT source_hash,metadata_json,chunks_json FROM translation_work WHERE content_id=? AND locale=?').bind(item.id,job.locale).first();
+    let metadata={}, translated=[];
+    if(saved?.source_hash===sourceHash){
+      try{metadata=JSON.parse(saved.metadata_json);translated=JSON.parse(saved.chunks_json);}catch{metadata={};translated=[];}
+    }
+    if(!metadata.title){
+      const batch=await translateBatch(env,job.locale,[item],item.source_language||'fr');
+      if(!batch.length)throw new Error('INVALID_TRANSLATED_METADATA');
+      metadata=batch[0];
+    }
+    // Checkpoint small batches so a quota error never discards completed chunks.
+    for(let n=0;n<3&&translated.length<chunks.length;n++){
+      const value=await translateArticleChunk(env,job.locale,chunks[translated.length],item.source_language||'fr');
+      if(value.trim()===chunks[translated.length].trim())throw new Error('UNTRANSLATED_CHUNK');
+      translated.push(value);
+      await env.DB.prepare(`INSERT INTO translation_work(content_id,locale,source_hash,metadata_json,chunks_json,updated_at)
+        VALUES(?,?,?,?,?,?) ON CONFLICT(content_id,locale) DO UPDATE SET source_hash=excluded.source_hash,metadata_json=excluded.metadata_json,chunks_json=excluded.chunks_json,updated_at=excluded.updated_at`)
+        .bind(item.id,job.locale,sourceHash,JSON.stringify(metadata),JSON.stringify(translated),new Date().toISOString()).run();
+    }
     const current=await env.DB.prepare("SELECT id FROM translation_queue WHERE id=? AND claimed_by=? AND status='running' AND lease_expires_at>?").bind(job.id,owner,new Date().toISOString()).first();
     if(!current)throw new Error('LEASE_EXPIRED');
-    await storeTranslation(env,job.locale,batch[0],body);
+    if(translated.length<chunks.length){
+      await env.DB.prepare("UPDATE translation_queue SET status='pending',attempts=MAX(0,attempts-1),claimed_by=NULL,lease_expires_at=NULL,next_retry_at=?,updated_at=? WHERE id=? AND claimed_by=?")
+        .bind(new Date().toISOString(),new Date().toISOString(),job.id,owner).run();
+      return {status:'pending',contentId:job.content_id,locale:job.locale};
+    }
+    const body=translated.join('\n\n');
+    if(!body || !usableArticleTranslation(item,{body}))throw new Error('INCOMPLETE_TRANSLATION');
+    await storeTranslation(env,job.locale,metadata,body);
+    await env.DB.prepare('DELETE FROM translation_work WHERE content_id=? AND locale=? AND source_hash=?').bind(item.id,job.locale,sourceHash).run();
     return {status:'ready',contentId:job.content_id,locale:job.locale};
   } catch(error) {
     const retry=new Date(Date.now()+Math.min(24*3600_000,15*60_000*2**Math.min(Number(job.attempts)||1,7))).toISOString();

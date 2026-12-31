@@ -394,9 +394,7 @@ async function prepare(env, date = new Date(), force = false) {
         let media;
         try { media = await generateImage(env, publication, provisionalSlug); }
         catch (imageError) {
-          if (contentType !== "brief") throw new Error(`IMAGE_REQUIRED:${plainText(String(imageError.message || imageError), 300)}`);
-          await log(env, run.id, "IMAGE_UNAVAILABLE_FOR_BRIEF", plainText(String(imageError.message || imageError), 300));
-          media = null;
+          throw new Error(`IMAGE_REQUIRED:${plainText(String(imageError.message || imageError), 300)}`);
         }
         const finalCandidate = { ...candidate, category: publication.category || candidate.category };
         const content = await savePreparedPublication(env, run, finalCandidate, publication, qualityReport, seoGeoReport, media, scheduledAtSix(date, clock));

@@ -12,5 +12,11 @@ export async function onRequestGet(context) {
     db.prepare("SELECT * FROM business_invoices WHERE business_user_id=? ORDER BY issued_at DESC LIMIT 100").bind(session.sub).all(),
     db.prepare("SELECT m.* FROM business_campaign_metrics m JOIN business_campaigns c ON c.id=m.campaign_id WHERE c.business_user_id=? ORDER BY m.metric_date DESC LIMIT 366").bind(session.sub).all()
   ]);
-  return json({ profile, campaigns:campaigns.results||[], notifications:notifications.results||[], payments:payments.results||[], invoices:invoices.results||[], metrics:metrics.results||[] });
+  const env=context.env;
+  const live=String(env.BUSINESS_LIVE_PAYMENTS_APPROVED).toLowerCase()==='true';
+  const paymentProviders={
+    stripe:Boolean(env.STRIPE_WEBHOOK_SECRET && (/^sk_test_/.test(env.STRIPE_SECRET_KEY||'') || live&&/^sk_live_/.test(env.STRIPE_SECRET_KEY||''))),
+    paypal:Boolean(env.PAYPAL_CLIENT_ID&&env.PAYPAL_CLIENT_SECRET&&env.PAYPAL_WEBHOOK_ID&&(env.PAYPAL_ENV!=='live'||live))
+  };
+  return json({ profile, campaigns:campaigns.results||[], notifications:notifications.results||[], payments:payments.results||[], invoices:invoices.results||[], metrics:metrics.results||[],paymentProviders });
 }

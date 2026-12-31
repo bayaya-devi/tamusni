@@ -6,7 +6,7 @@ const profileTransitions = {
   suspend: "suspended", reactivate: "pending"
 };
 const campaignTransitions = {
-  approve: "awaiting_payment", request_changes: "changes_requested", refuse: "refused",
+  approve: "awaiting_payment", confirm_quote:"awaiting_payment", request_changes: "changes_requested", refuse: "refused",
   suspend: "suspended", resume: "active", complete: "completed"
 };
 const needsReason = new Set(["request_changes", "refuse", "suspend"]);
@@ -58,9 +58,12 @@ export async function onRequestPatch(context) {
     const target = await context.env.DB.prepare("SELECT c.*,bp.verification_status,u.email FROM business_campaigns c JOIN business_profiles bp ON bp.user_id=c.business_user_id JOIN users u ON u.id=c.business_user_id WHERE c.id=?").bind(id).first();
     if (!target) return json({ error: "Campagne introuvable." }, 404);
     if (action === "approve" && (target.status !== "submitted" || target.verification_status !== "verified")) return json({ error: "La campagne ou l’entreprise n’est pas éligible à la validation." }, 409);
+    if(action==="confirm_quote" && (target.status!=="awaiting_payment" || target.verification_status!=="verified" || target.confirmed_price_cents))return json({error:"Devis non modifiable."},409);
+    const quote=Number(body.confirmedPriceCents);
+    if(["approve","confirm_quote"].includes(action) && (!Number.isSafeInteger(quote)||quote<100||quote>100000000))return json({error:"Confirmez un montant valide en centimes d’euro."},400);
     if (action === "resume" && target.status !== "suspended") return json({ error: "Seule une campagne suspendue peut reprendre." }, 409);
     await context.env.DB.batch([
-      context.env.DB.prepare("UPDATE business_campaigns SET status=?,review_reason=?,approved_at=?,approved_by=?,updated_at=? WHERE id=?").bind(nextStatus,reason||null,action==="approve"?now:target.approved_at,action==="approve"?admin.sub:target.approved_by,now,id),
+      context.env.DB.prepare("UPDATE business_campaigns SET status=?,review_reason=?,approved_at=?,approved_by=?,confirmed_price_cents=CASE WHEN ? THEN ? ELSE confirmed_price_cents END,price_confirmed_at=CASE WHEN ? THEN ? ELSE price_confirmed_at END,price_confirmed_by=CASE WHEN ? THEN ? ELSE price_confirmed_by END,updated_at=? WHERE id=?").bind(nextStatus,reason||null,action==="approve"?now:target.approved_at,action==="approve"?admin.sub:target.approved_by,["approve","confirm_quote"].includes(action)?1:0,Number.isSafeInteger(quote)?quote:null,["approve","confirm_quote"].includes(action)?1:0,now,["approve","confirm_quote"].includes(action)?1:0,admin.sub,now,id),
       context.env.DB.prepare("INSERT INTO business_campaign_events(id,campaign_id,actor_user_id,event_type,detail_json,created_at) VALUES(?,?,?,?,?,?)").bind(crypto.randomUUID(),id,admin.sub,`admin_${action}`,JSON.stringify({reason,from:target.status,to:nextStatus}),now),
       context.env.DB.prepare("INSERT INTO business_notifications(id,business_user_id,type,title,body,target_url,created_at) VALUES(?,?,?,?,?,?,?)").bind(crypto.randomUUID(),target.business_user_id,`campaign_${nextStatus}`,target.title,reason||`La campagne est maintenant ${nextStatus}.`,"/business/espace/",now),
       audit(context.env.DB,admin,`business.campaign.${action}`,"business_campaign",id,{from:target.status,to:nextStatus,reason},now)

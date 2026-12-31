@@ -6,7 +6,7 @@ export async function markBusinessPaymentPaid(db, payment, providerReference, no
   if (!payment || payment.status === "paid") return { changed:false, payment };
   const campaign = await db.prepare("SELECT * FROM business_campaigns WHERE id=?").bind(payment.campaign_id).first();
   if (!campaign || !["awaiting_payment","paid","scheduled"].includes(campaign.status)) throw new Error("CAMPAIGN_NOT_PAYABLE");
-  if (Number(payment.amount_cents) !== Number(campaign.price_cents) || payment.currency !== campaign.currency) throw new Error("PAYMENT_AMOUNT_MISMATCH");
+  if (!campaign.price_confirmed_at || Number(payment.amount_cents) !== Number(campaign.confirmed_price_cents) || payment.currency !== campaign.currency) throw new Error("PAYMENT_AMOUNT_MISMATCH");
   const startAt = campaign.start_mode === "scheduled" ? campaign.scheduled_start_at : now;
   const invoiceId = crypto.randomUUID();
   const invoiceNumber = `TM-${now.slice(0,10).replaceAll("-","")}-${payment.id.slice(0,8).toUpperCase()}`;
