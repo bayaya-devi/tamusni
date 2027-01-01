@@ -1,3 +1,4 @@
+import { arabicLocalizationIssues } from "../../functions/_lib/editorial-text.js";
 export const LOCALES = ["fr", "en", "ar", "es", "pt"];
 export const START_DATE = "2026-10-01";
 export const ACTIVE_CATEGORIES = ["Intelligence", "Innovation", "Robotique", "Cybersécurité", "Espace"];
@@ -262,6 +263,7 @@ export function publicationQualityIssues(publication, format = "article") {
     if (excerpt.length < 60 || excerpt.length > 420) issues.push(`invalid_excerpt_${locale}`);
     if (body.length < minimumBody || body.length > 12_000) issues.push(`invalid_body_${locale}`);
     if (body === excerpt || /(?:lorem ipsum|texte à venir|coming soon|placeholder)/i.test(`${title} ${excerpt} ${body}`)) issues.push(`placeholder_${locale}`);
+    if (locale === "ar" && arabicLocalizationIssues([title, excerpt, body].join(" ")).length) issues.push("untranslated_ar");
   }
   if (publication.imagePrompt && plainText(publication.imagePrompt, 1200).length < 60) issues.push("invalid_image_prompt");
   return [...new Set(issues)];

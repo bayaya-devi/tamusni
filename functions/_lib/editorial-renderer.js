@@ -1,12 +1,13 @@
 // Safe, deliberately conservative editorial renderer. It recognises existing
 // structure and never rewrites a story's editorial substance.
+import { normalizeEditorialBody, splitLongEditorialParagraph } from './editorial-text.js';
 const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[char]));
 
 const decodeEditorialEntities = value => String(value ?? '')
   .replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<')
   .replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/g, "'");
 
-const normaliseText = value => decodeEditorialEntities(value)
+const normaliseText = value => normalizeEditorialBody(decodeEditorialEntities(value))
   .replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').replace(/\uFFFD/g, '')
   .replace(/[ \t]+\n/g, '\n').trim();
 
@@ -24,14 +25,14 @@ export const editorialBlocks = raw => {
   // restore readable section breaks instead of guessing a false heading.
   if (!text.includes('\n') && text.startsWith('## ') && text.includes(' ## ')) {
     return text.split(/(?:^|\s)##\s+/).map(value => value.trim()).filter(Boolean)
-      .map(value => ({ type: 'paragraph', value }));
+      .flatMap(value => splitLongEditorialParagraph(value).map(part => ({ type: 'paragraph', value:part })));
   }
   const blocks = [];
   let paragraph = [];
   let quote = [];
   let list = [];
   const flushParagraph = () => {
-    if (paragraph.length) blocks.push({ type: 'paragraph', value: paragraph.join('\n') });
+    if (paragraph.length) blocks.push(...splitLongEditorialParagraph(paragraph.join('\n')).map(value => ({ type:'paragraph', value })));
     paragraph = [];
   };
   const flushQuote = () => {

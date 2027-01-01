@@ -5,6 +5,7 @@ const sourceNames={fr:'French',en:'English',ar:'Modern Standard Arabic',es:'Span
 export const translationChunks = (value, maximum = 1400) => {
   const text = String(value || '').trim();
   if (!text) return [];
+  if (text.length <= maximum) return [text];
   const sentences = text.split(/(?<=[.!?؟])\s+/u).filter(Boolean);
   const chunks = []; let current = '';
   for (const sentence of sentences.length ? sentences : [text]) {

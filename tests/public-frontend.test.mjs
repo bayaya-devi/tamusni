@@ -52,6 +52,21 @@ test('public content lists use safe localized translations and include all edito
 });
 
 const sample = {id:'content-1',slug:'essai-source',type:'article',editorial_format:'focus',title:'Une actualité vérifiée',excerpt:'Un résumé sourcé.',body:'Un contenu sourcé.',summary:'',category:'Intelligence',author_name:'Rédigé par IA',cover_url:'/images/editorial-ai-space.svg',published_at:'2026-10-06T12:00:00.000Z',views:10,likes:2};
+
+test('popular cards expose format, summary, date and localized unique views', async () => {
+  const ctx=context('/ar/');const queries=[];
+  const prepare=ctx.env.DB.prepare.bind(ctx.env.DB);
+  ctx.env.DB.prepare=sql=>{queries.push(sql);return prepare(sql);};
+  const html=await (await publicResponse(ctx,'ar','')).text();
+  const cards=html.match(/<article class="popular-card[\s\S]*?<\/article>/g)||[];
+  assert.ok(cards.length);
+  assert.match(cards[0],/content-format/);
+  assert.match(cards[0],/<p>Un résumé sourcé\.<\/p>/);
+  assert.match(cards[0],/<time datetime="2026-10-06/);
+  assert.ok(cards[0].includes(new Intl.NumberFormat('ar').format(10)));
+  assert.ok(queries.some(sql=>sql.includes('COUNT(DISTINCT v.actor_key)')&&sql.includes('content_unique_views')));
+  assert.ok(queries.some(sql=>sql.includes('ORDER BY views DESC')));
+});
 function context(path) {
   const db = {prepare(sql) { return { bind(...values) { return {
     async first() {
@@ -252,8 +267,8 @@ test('shared navigation keeps native links deterministic and preserves article i
   const layout=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../functions/_lib/public-frontend.js',import.meta.url),'utf8'));
   const source=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../Site web/frontend.js',import.meta.url),'utf8'));
   const css=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../Site web/frontend.css',import.meta.url),'utf8'));
-  assert.match(layout,/\/frontend\.css\?v=12/);
-  assert.match(layout,/\/frontend\.js\?v=17/);
+  assert.match(layout,/\/frontend\.css\?v=13/);
+  assert.match(layout,/\/frontend\.js\?v=18/);
   assert.doesNotMatch(source,/document\.addEventListener\('click',event=>/);
   assert.doesNotMatch(source,/navigationTimer/);
   assert.match(source,/location\.assign\(next\.href\)/);

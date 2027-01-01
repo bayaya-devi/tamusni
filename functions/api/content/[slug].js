@@ -59,7 +59,7 @@ export async function onRequestPost(context) {
     await context.env.DB.prepare("INSERT INTO reading_history(user_id,content_id,progress,last_read_at) VALUES(?,?,?,?) ON CONFLICT(user_id,content_id) DO UPDATE SET progress=excluded.progress,last_read_at=excluded.last_read_at").bind(session.sub, item.id, progress, now).run();
   }
   const [views, likes] = await Promise.all([
-    context.env.DB.prepare("SELECT COUNT(*) AS count FROM content_views WHERE content_id=?").bind(item.id).first(),
+    context.env.DB.prepare("SELECT COUNT(*) AS count FROM content_unique_views WHERE content_id=?").bind(item.id).first(),
     context.env.DB.prepare("SELECT COUNT(*) AS count FROM content_likes WHERE content_id=?").bind(item.id).first()
   ]);
   return json({ ok: true, liked, views: Number(views?.count || 0), likes: Number(likes?.count || 0) }, 200, responseHeaders);

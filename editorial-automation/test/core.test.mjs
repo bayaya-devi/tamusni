@@ -2,6 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { addLocalDays, allowedExternalUrl, duePublicationDates, editorialScoreBand, editorialScoreIssues, extractAiJson, isCompletePublication, isEditorialDuplicate, isPublicationDue, localClock, localDateTimeToUtc, normalizeEditorialScore, oldestOutstandingPublicationDate, parseFeed, PUBLIC_AUTHOR, publicationQualityIssues, rankCandidates, safeJson, selectEditorialFormat, seoGeoPublicationIssues, slugify, titleSimilarity } from "../src/core.js";
 
+const arabicFixture = (length) => {
+  const sentence = "تشرح النتائج العلمية أهمية التقنية وحدودها في سياق البحث المنشور. ";
+  return {title:"عنوان تقني يشرح النتائج العلمية الموثقة",excerpt:"ملخص يشرح النتائج التقنية وسياقها العلمي وأهميتها للقارئ مع توضيح حدود المعلومات المتاحة.",body:sentence.repeat(Math.ceil(length/sentence.length))};
+};
+
 test("rejects local and non-https source URLs", () => {
   assert.equal(allowedExternalUrl("http://example.com"), false);
   assert.equal(allowedExternalUrl("https://127.0.0.1/admin"), false);
@@ -28,6 +33,7 @@ test("blocks thin or placeholder automated publications", () => {
 test("blocks SEO/GEO publication metadata that cannot support a trustworthy public article", () => {
   const publication={factSheet:{event:"A sufficiently described verified event",claims:[{claim:"claim one",sourceIds:["S1"]},{claim:"claim two",sourceIds:["S1"]}]},sources:[{id:"S1",label:"Official source",url:"https://example.org/source"}],imagePrompt:"A detailed realistic editorial image of the specific verified technology in a laboratory environment",translations:{}};
   for(const locale of ["fr","en","ar","es","pt"])publication.translations[locale]={title:"A sufficiently precise editorial title for a verified event",excerpt:"A sufficiently detailed excerpt that explains the central verified information.",body:"A ".repeat(700)};
+  publication.translations.ar=arabicFixture(publication.translations.ar.body.length);
   assert.deepEqual(seoGeoPublicationIssues(publication,"article"),[]);
   publication.sources[0].url="http://example.org/source";
   assert.ok(seoGeoPublicationIssues(publication,"article").includes("invalid_source_url"));
@@ -138,7 +144,8 @@ test("keeps brief, article, flash and focus quality rules distinct", () => {
     translations: Object.fromEntries(["fr", "en", "ar", "es", "pt"].map(locale => [locale, {
       title: "A sufficiently precise factual technology headline",
       excerpt: "A clear summary with enough context for a reader to understand the main verified development.",
-      body
+      body,
+      ...(locale === "ar" ? arabicFixture(body.length) : {})
     }]))
   });
   const oneClaim = [{ claim: "A verified factual claim", sourceIds: ["S1"] }];
@@ -186,9 +193,10 @@ test("accepts a source-backed brief without forcing an illustration", () => {
       body: "A verified concise paragraph. ".repeat(12)
     }]))
   };
+  publication.translations.ar = arabicFixture(publication.translations.ar.body.length);
   assert.deepEqual(publicationQualityIssues(publication, "brief"), []);
   assert.equal(isCompletePublication(publication, "brief"), true);
-  const focus = { ...publication, contentType: "focus", factSheet: { ...publication.factSheet, claims: [...publication.factSheet.claims, { claim: "The source describes its institutional context.", sourceIds: ["S1"] }, { claim: "The source sets out a verified consequence for readers.", sourceIds: ["S1"] }] }, translations: Object.fromEntries(Object.entries(publication.translations).map(([locale, text]) => [locale, { ...text, body: "A verified focus paragraph with context. ".repeat(40) }])) };
+  const focus = { ...publication, contentType: "focus", factSheet: { ...publication.factSheet, claims: [...publication.factSheet.claims, { claim: "The source describes its institutional context.", sourceIds: ["S1"] }, { claim: "The source sets out a verified consequence for readers.", sourceIds: ["S1"] }] }, translations: Object.fromEntries(Object.entries(publication.translations).map(([locale, text]) => [locale, locale === "ar" ? arabicFixture(1600) : { ...text, body: "A verified focus paragraph with context. ".repeat(40) }])) };
   assert.deepEqual(publicationQualityIssues(focus, "focus"), []);
 });
 

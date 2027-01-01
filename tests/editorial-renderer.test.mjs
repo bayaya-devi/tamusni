@@ -1,6 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { analyzeEditorialText, cleanEditorialText, editorialBlocks, renderEditorialBody } from '../functions/_lib/editorial-renderer.js';
+import { normalizeEditorialBody, splitLongEditorialParagraph, arabicLocalizationIssues } from '../functions/_lib/editorial-text.js';
+
+test('preserves multilingual paragraphs and technical text without exposing escaped newlines', () => {
+  const source='الذكاء الاصطناعي وGPT-5.\\n\\nC# et C++ : ação ¿Pregunta?';
+  assert.equal(normalizeEditorialBody(source),'الذكاء الاصطناعي وGPT-5.\n\nC# et C++ : ação ¿Pregunta?');
+  assert.match(renderEditorialBody(source,{locale:'ar'}),/<p dir="rtl">C# et C\+\+/);
+  assert.deepEqual(arabicLocalizationIssues('نظام GPT-5 (National Institute of Standards and Technology) https://example.org/the'),[]);
+  assert.deepEqual(arabicLocalizationIssues('النتيجة for the research'),['untranslated_arabic_phrase']);
+});
+
+test('breaks unusually long prose at sentences without removing facts', () => {
+  const original=Array.from({length:22},(_,i)=>'La mesure '+i+' conserve C# et GPT-5 dans son contexte scientifique.').join(' ');
+  const parts=splitLongEditorialParagraph(original);
+  assert.ok(parts.length>1);
+  assert.equal(parts.join(' '),original);
+  assert.equal(splitLongEditorialParagraph('Une brève courte.').length,1);
+});
 
 test('keeps technical and multilingual terms while rendering existing structure', () => {
   const html = renderEditorialBody('## OpenAI et GPT-5\n\nC# et C++ restent inchangés.\n\n- ação\n- الذكاء الاصطناعي', { locale: 'fr' });
