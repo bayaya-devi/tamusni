@@ -27,6 +27,20 @@ export async function paypalCall(config,token,path,{method="GET",body,key}={}) {
   if(!response.ok)throw new Error("PAYPAL_REQUEST_"+response.status);
   return data;
 }
+// Sandbox only. Stable request IDs make a retry reuse the same PayPal objects.
+export async function createSandboxPlan(config,token,{label,amountMinor,interval,nonce},requestId,call=paypalCall) {
+  if(config.base!=="https://api-m.sandbox.paypal.com"||!Number.isSafeInteger(amountMinor)||amountMinor<100||amountMinor>10000000||
+    !["month","year"].includes(interval)||!/^[a-f0-9-]{36}$/i.test(nonce)||typeof label!=="string"||label.length<2||label.length>120)throw new Error("INVALID_SANDBOX_PLAN");
+  const product=await call(config,token,"/v1/catalogs/products",{method:"POST",key:requestId.product,
+    body:{name:label,type:"SERVICE",category:"SOFTWARE"}});
+  if(!product.id)throw new Error("PAYPAL_PRODUCT");
+  const plan=await call(config,token,"/v1/billing/plans",{method:"POST",key:requestId.plan,body:{product_id:product.id,
+    name:label,status:"ACTIVE",billing_cycles:[{frequency:{interval_unit:interval.toUpperCase(),interval_count:1},
+      tenure_type:"REGULAR",sequence:1,total_cycles:0,pricing_scheme:{fixed_price:{currency_code:"EUR",value:(amountMinor/100).toFixed(2)}}}],
+    payment_preferences:{auto_bill_outstanding:true,setup_fee_failure_action:"CANCEL",payment_failure_threshold:3}}});
+  if(!plan.id)throw new Error("PAYPAL_PLAN");
+  return plan.id;
+}
 export function validateOrderUnit(unit,order,merchant) {
   return Boolean(unit&&unit.custom_id===order.id&&unit.payee?.merchant_id===merchant&&
     unit.amount?.currency_code===order.currency&&paypalMinor(unit.amount?.value)===Number(order.amount_minor));
@@ -34,6 +48,16 @@ export function validateOrderUnit(unit,order,merchant) {
 export function validateCapture(capture,order) {
   return Boolean(capture?.id&&capture.status==="COMPLETED"&&capture.amount?.currency_code===order.currency&&
     paypalMinor(capture.amount?.value)===Number(order.amount_minor));
+}
+export function refundPaymentId(type,resource={}) {
+  const related=resource.supplementary_data?.related_ids;
+  const direct=related?.capture_id||related?.sale_id||resource.sale_id||resource.disputed_transactions?.[0]?.seller_transaction_id;
+  if(typeof direct==="string"&&/^[A-Z0-9]{8,40}$/i.test(direct))return direct;
+  for(const link of resource.links||[])if(link.rel==="up")try{
+    const url=new URL(link.href),match=url.pathname.match(/^\/(?:v2\/payments\/captures|v1\/payments\/sale)\/([A-Z0-9]{8,40})$/i);
+    if(url.protocol==="https:"&&["api.paypal.com","api-m.paypal.com","api.sandbox.paypal.com","api-m.sandbox.paypal.com"].includes(url.hostname)&&match)return match[1];
+  }catch{}
+  return type==="PAYMENT.CAPTURE.REVERSED"&&/^[A-Z0-9]{8,40}$/i.test(resource.id||"")?resource.id:null;
 }
 export async function recordProPayment(db,order,{id,amount,fee=null,net=null,endsAt,eventId,eventType}) {
   const now=new Date().toISOString();

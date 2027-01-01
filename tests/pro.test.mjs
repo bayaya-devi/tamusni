@@ -5,8 +5,37 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFileSync } from "node:fs";
 import { proCreateSession, proSession, proChallenge, proConsume, proCanManage, proAdFree, proCookie } from "../functions/_lib/pro-auth.js";
-import { paypalConfig, paypalMinor, validateOrderUnit, validateCapture, recordProPayment } from "../functions/_lib/pro-paypal.js";
+import { paypalConfig, paypalMinor, validateOrderUnit, validateCapture, recordProPayment, createSandboxPlan, refundPaymentId } from "../functions/_lib/pro-paypal.js";
 import { onRequestPost as webhook } from "../functions/api/pro/paypal-webhook.js";
+import { onRequestGet as proGet } from "../functions/api/pro/[action].js";
+import { proReceiptPdf } from "../functions/_lib/pro-receipt.js";
+
+test("Sandbox plans use separate idempotency keys and refuse live credentials",async()=>{
+ const input={label:"Plan de test",amountMinor:1250,interval:"month",nonce:"12345678-1234-1234-1234-123456789abc"};
+ const keys={product:"product-key",plan:"plan-key"},calls=[];
+ const call=async(_config,_token,path,options)=>{calls.push({path,...options});return {id:path.includes("products")?"PROD-TEST":"P-TEST"};};
+ assert.equal(await createSandboxPlan({base:"https://api-m.sandbox.paypal.com"},"test",input,keys,call),"P-TEST");
+ assert.equal(calls[0].key,keys.product);assert.equal(calls[1].key,keys.plan);
+ assert.equal(calls[1].body.billing_cycles[0].pricing_scheme.fixed_price.value,"12.50");
+ await assert.rejects(()=>createSandboxPlan({base:"https://api-m.paypal.com"},"test",input,keys,call));
+ assert.equal(calls.length,2);
+});
+
+test("Refund notifications resolve the original payment rather than the refund ID",()=>{
+ assert.equal(refundPaymentId("PAYMENT.CAPTURE.REFUNDED",{id:"REFUND123",links:[{rel:"up",href:"https://api-m.sandbox.paypal.com/v2/payments/captures/CAPTURE123"}]}),"CAPTURE123");
+ assert.equal(refundPaymentId("PAYMENT.CAPTURE.REFUNDED",{id:"REFUND123",links:[{rel:"up",href:"https://evil.example/v2/payments/captures/CAPTURE123"}]}),null);
+});
+
+test("Payment receipts are valid PDFs and restricted to the purchaser",async()=>{
+ const db=database();seed(db);
+ await recordProPayment(db,{id:"o",amount_minor:1000,currency:"EUR"},{id:"CAPTURE123",amount:1000,eventId:"ev",eventType:"capture",endsAt:new Date(Date.now()+86400000).toISOString()});
+ const request=async account=>{const cookie=await proCreateSession(db,{id:account,session_version:1},true);
+  return proGet({env:{DB:db},params:{action:"receipt"},request:new Request("https://tamusni.science/api/pro/receipt?payment=CAPTURE123",{headers:{cookie:cookie.split(";")[0]}})});};
+ const own=await request("a");assert.equal(own.status,200);assert.equal(own.headers.get("Content-Type"),"application/pdf");
+ const pdf=await own.text();assert.ok(pdf.startsWith("%PDF-1.4"));assert.ok(pdf.includes("10.00 EUR"));
+ assert.equal((await request("b")).status,404);
+ assert.throws(()=>proReceiptPdf({gross_minor:1,currency:"USD"}));
+});
 
 function database() {
  const sqlite=new DatabaseSync(":memory:");

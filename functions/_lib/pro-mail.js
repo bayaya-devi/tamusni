@@ -9,10 +9,10 @@ const labels={
  es:{verify:"Confirma tu cuenta TAMUSNI Pro",reset:"Restablece tu contraseña",invite:"Invitación a TAMUSNI Pro",change:"Confirma tu nuevo correo",welcome:"Te damos la bienvenida a TAMUSNI Pro",open:"Abrir TAMUSNI Pro",note:"Este enlace es personal y caduca pronto."},
  pt:{verify:"Confirme a sua conta TAMUSNI Pro",reset:"Reponha a sua palavra-passe",invite:"Convite para TAMUSNI Pro",change:"Confirme o novo e-mail",welcome:"Bem-vindo ao TAMUSNI Pro",open:"Abrir TAMUSNI Pro",note:"Esta ligação é pessoal e expira em breve."}
 };
-async function deliverProLink(env,{to,locale,purpose,token}) {
+async function deliverProLink(env,{to,locale,purpose,token,receiptPayment}) {
   const lang=proLocale(locale), t=labels[lang];
   const isNotice=noticeTypes.includes(purpose);
-  const url=proOrigin(env)+"/"+lang+"/pro/"+(isNotice?"":"?purpose="+encodeURIComponent(purpose)+"&token="+encodeURIComponent(token));
+  const url=proOrigin(env)+"/"+lang+"/pro/"+(purpose==="payment"&&receiptPayment?"?receipt="+encodeURIComponent(receiptPayment):isNotice?"":"?purpose="+encodeURIComponent(purpose)+"&token="+encodeURIComponent(token));
   const subject=isNotice?notices[lang][noticeTypes.indexOf(purpose)]:(t[purpose]||t.welcome);
   const html=emailLayout(subject,`<div dir="${lang==="ar"?"rtl":"ltr"}"><p>${escapeHtml(isNotice?subject:t.note)}</p><p><a href="${escapeHtml(url)}">${escapeHtml(t.open)}</a></p></div>`,{locale:lang,direction:lang==="ar"?"rtl":"ltr"});
   return sendEmail(env,{to,subject,html,text:subject+"\n"+url});
@@ -65,7 +65,7 @@ export async function queueProNotice(env,{accountId,type,key}) {
  if(!env.SESSION_SECRET||!noticeTypes.includes(type)||!key)return;
  const account=await env.DB.prepare("SELECT email,locale FROM pro_accounts WHERE id=? AND verified_at IS NOT NULL").bind(accountId).first();
  if(!account)return;
- const payload=await encryptMfaSecret(JSON.stringify({to:account.email,locale:account.locale,purpose:type}),env.SESSION_SECRET);
+ const payload=await encryptMfaSecret(JSON.stringify({to:account.email,locale:account.locale,purpose:type,...(type==="payment"?{receiptPayment:key}:{})}),env.SESSION_SECRET);
  const now=new Date().toISOString();
  await env.DB.prepare("INSERT OR IGNORE INTO pro_mail_outbox(id,template,payload_json,next_at,created_at,expires_at) VALUES(?,?,?,?,?,?)")
   .bind("notice:"+await hashToken(type+":"+key),type,payload,now,now,new Date(Date.now()+7*86400000).toISOString()).run();

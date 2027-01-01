@@ -5,7 +5,8 @@ import { watchCriteria, watchEligible } from "../../_lib/pro-watch.js";
 import { json, readBody, hashToken, cleanText, validEmail } from "../../_lib/auth.js";
 import { proSession, proSameOrigin, proCanManage, proOrganizationRole, proRandom, proLocale, proOrigin, proAudit } from "../../_lib/pro-auth.js";
 import { sendProLink, queueProNotice } from "../../_lib/pro-mail.js";
-import { paypalConfig, paypalAccess, paypalCall, paypalMinor, validateOrderUnit, validateCapture, recordProPayment } from "../../_lib/pro-paypal.js";
+import { paypalConfig, paypalAccess, paypalCall, paypalMinor, validateOrderUnit, validateCapture, recordProPayment, createSandboxPlan } from "../../_lib/pro-paypal.js";
+import { proReceiptPdf } from "../../_lib/pro-receipt.js";
 
 const fail=(error,status=400)=>json({error},status);
 const services=["premium","business","campus","intelligence","advertising","sponsored"];
@@ -22,6 +23,16 @@ export async function onRequestGet(c) {
     return json({products:live?products.results:[],live});
   }
   const s=await proSession(c);if(!s)return fail("Connexion Pro requise.",401);
+  if(action==="receipt") {
+    const payment=new URL(c.request.url).searchParams.get("payment")||"";
+    if(!/^[A-Za-z0-9-]{5,80}$/.test(payment))return fail("Justificatif introuvable.",404);
+    const receipt=await db.prepare(`SELECT t.provider_id,t.gross_minor,t.currency,t.created_at,p.service,d.reference,o.environment
+      FROM pro_transactions t JOIN pro_orders o ON o.id=t.order_id JOIN pro_products p ON p.id=o.product_id
+      JOIN pro_documents d ON d.order_id=o.id WHERE t.provider_id=? AND o.account_id=? AND t.status='paid'`)
+      .bind(payment,s.id).first();
+    if(!receipt)return fail("Justificatif introuvable.",404);
+    return new Response(proReceiptPdf(receipt),{headers:{"Content-Type":"application/pdf","Content-Disposition":'attachment; filename="TAMUSNI-Pro-receipt.pdf"',"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}});
+  }
   if(action==="admin-available") {
     const classic=await requireRecentSession(c);
     return json({available:Boolean(classic?.role==="ADMIN"&&classic.email.toLowerCase()===s.email.toLowerCase()&&s.mfa&&!s.platform_admin)});
@@ -56,7 +67,7 @@ export async function onRequestGet(c) {
   if(action==="dashboard") {
     const [orgs,orders,rights,requests]=await db.batch([
       db.prepare("SELECT o.*,m.role FROM pro_organizations o JOIN pro_members m ON m.organization_id=o.id WHERE m.account_id=?").bind(s.id),
-      db.prepare("SELECT o.id,o.organization_id,o.status,o.amount_minor,o.currency,o.environment,p.label,p.interval_unit FROM pro_orders o JOIN pro_products p ON p.id=o.product_id WHERE o.account_id=? ORDER BY o.created_at DESC LIMIT 100").bind(s.id),
+      db.prepare("SELECT o.id,o.organization_id,o.status,o.amount_minor,o.currency,o.environment,p.label,p.interval_unit,(SELECT t.provider_id FROM pro_transactions t WHERE t.order_id=o.id AND t.status='paid' ORDER BY t.created_at DESC LIMIT 1) AS receipt_payment FROM pro_orders o JOIN pro_products p ON p.id=o.product_id WHERE o.account_id=? ORDER BY o.created_at DESC LIMIT 100").bind(s.id),
       db.prepare("SELECT e.* FROM pro_entitlements e LEFT JOIN pro_seats t ON t.entitlement_id=e.id AND t.account_id=? AND t.revoked_at IS NULL WHERE (e.organization_id IS NULL AND e.account_id=?) OR t.account_id=?").bind(s.id,s.id,s.id),
       db.prepare("SELECT id,organization_id,service,status,quote_minor,currency,created_at,(SELECT id FROM pro_products p WHERE p.quote_id=pro_requests.id) AS product_id FROM pro_requests WHERE account_id=? ORDER BY created_at DESC LIMIT 100").bind(s.id)
     ]);
@@ -197,6 +208,49 @@ export async function onRequestPost(c) {
         .bind(requestId,s.id,org||null,b.service,cleanText(b.brief,5000),stamp,stamp).run();
       await queueProNotice(c.env,{accountId:s.id,type:"request",key:requestId}).catch(()=>console.error("pro_notice_queue_failed"));
       return json({ok:true,id:requestId});
+    }
+    if(action==="admin-refund") {
+      if(!admin(s))return fail("Administration Pro avec MFA requise.",403);
+      const transaction=await db.prepare(`SELECT t.*,o.environment,o.account_id FROM pro_transactions t
+        JOIN pro_orders o ON o.id=t.order_id WHERE t.id=? AND t.status='paid'`).bind(String(b.id||"")).first();
+      if(!transaction||!["capture","PAYMENT.CAPTURE.COMPLETED","PAYMENT.SALE.COMPLETED"].includes(transaction.event_type))return fail("Paiement introuvable.",404);
+      if(transaction.environment==="live"&&c.env.PRO_LIVE_APPROVED!=="true")return fail("Mode réel non approuvé.",403);
+      const kind=transaction.event_type==="PAYMENT.SALE.COMPLETED"?"sale":"capture";
+      const previous=await db.prepare("SELECT id,gross_minor FROM pro_transactions WHERE order_id=? AND event_type=? AND status='refunded'")
+        .bind(transaction.order_id,"refund:"+transaction.provider_id).first();
+      if(previous)return previous.gross_minor===transaction.gross_minor?json({ok:true,alreadyRefunded:true}):fail("Remboursement partiel à rapprocher manuellement.",409);
+      const config=paypalConfig(c.env,transaction.environment),token=await paypalAccess(config);
+      const path=kind==="sale"?"/v1/payments/sale/":"/v2/payments/captures/";
+      const payment=await paypalCall(config,token,path+encodeURIComponent(transaction.provider_id));
+      const amount=kind==="sale"?payment.amount?.total:payment.amount?.value;
+      const currency=kind==="sale"?payment.amount?.currency:payment.amount?.currency_code;
+      if(String(payment.status||payment.state).toUpperCase()!=="COMPLETED"||currency!==transaction.currency||paypalMinor(amount)!==transaction.gross_minor)
+        return fail("Paiement non vérifiable. Rapprochement manuel requis.",409);
+      const key=(await hashToken("pro-refund:"+transaction.provider_id)).slice(0,32);
+      const refund=await paypalCall(config,token,path+encodeURIComponent(transaction.provider_id)+"/refund",{method:"POST",key,
+        body:kind==="sale"?{amount:{total:(transaction.gross_minor/100).toFixed(2),currency:transaction.currency}}:{}});
+      const refundAmount=kind==="sale"?refund.amount?.total:refund.amount?.value;
+      const refundCurrency=kind==="sale"?refund.amount?.currency:refund.amount?.currency_code;
+      if(!refund.id||String(refund.status||refund.state).toUpperCase()!=="COMPLETED"||refundCurrency!==transaction.currency||paypalMinor(refundAmount)!==transaction.gross_minor)
+        return fail("Remboursement en attente de rapprochement.",409);
+      await db.batch([
+        db.prepare("INSERT OR IGNORE INTO pro_transactions(id,order_id,provider_id,event_type,gross_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,'refunded',?)")
+          .bind(id(),transaction.order_id,refund.id,"refund:"+transaction.provider_id,transaction.gross_minor,transaction.currency,stamp),
+        db.prepare("UPDATE pro_orders SET status='review',updated_at=? WHERE id=?").bind(stamp,transaction.order_id),
+        db.prepare("UPDATE pro_entitlements SET status='suspended' WHERE order_id=?").bind(transaction.order_id)]);
+      await proAudit(db,s.id,action,transaction.order_id);
+      if(transaction.environment==="live")await queueProNotice(c.env,{accountId:transaction.account_id,type:"refund",key:refund.id}).catch(()=>console.error("pro_notice_queue_failed"));
+      return json({ok:true});
+    }
+    if(action==="admin-sandbox-plan") {
+      if(!admin(s))return fail("Administration Pro avec MFA requise.",403);
+      const label=cleanText(b.label,120);
+      if(!uuid(b.nonce)||label.length<2||!Number.isSafeInteger(b.amountMinor)||b.amountMinor<100||b.amountMinor>10000000||
+        !["month","year"].includes(b.interval))return fail("Plan Sandbox invalide.");
+      const config=paypalConfig(c.env,"sandbox"),token=await paypalAccess(config);
+      const requestId={product:(await hashToken("pro-product:"+b.nonce)).slice(0,32),plan:(await hashToken("pro-plan:"+b.nonce)).slice(0,32)};
+      const planId=await createSandboxPlan(config,token,{label,amountMinor:b.amountMinor,interval:b.interval,nonce:b.nonce},requestId);
+      await proAudit(db,s.id,action,planId);return json({ok:true,planId});
     }
     if(action==="admin-verify"||action==="admin-product"||action==="admin-quote") {
       if(!admin(s))return fail("Administration Pro avec MFA requise.",403);

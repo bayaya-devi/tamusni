@@ -142,7 +142,7 @@
    }));org.append(row);
   }
   actionForm(org,t[36],[[t[37],"name"],[t[8],"kind","text",[["company",t[10]],["education",t[11]],["institution",t[12]],["advertiser",t[13]]]]],d=>api("organization",d));
-  const orders=section(t[44]);for(const o of data.orders){const r=node("p",o.label+" · "+local(o.status)+" · "+new Intl.NumberFormat(locale,{style:"currency",currency:o.currency}).format(o.amount_minor/100));orders.append(r);if(o.status==="paid"&&o.interval_unit!=="once")orders.append(button(t[42],async()=>{if(confirm(t[42])){await api("cancel",{orderId:o.id});await dashboard();}}));}
+  const orders=section(t[44]);for(const o of data.orders){const r=node("p",o.label+" · "+local(o.status)+" · "+new Intl.NumberFormat(locale,{style:"currency",currency:o.currency}).format(o.amount_minor/100));orders.append(r);if(o.receipt_payment){const link=node("a",({fr:"Télécharger le justificatif PDF",en:"Download PDF receipt",ar:"تنزيل إيصال PDF",es:"Descargar justificante PDF",pt:"Descarregar comprovativo PDF"})[locale]);link.href="/api/pro/receipt?payment="+encodeURIComponent(o.receipt_payment);orders.append(link);}if(o.status==="paid"&&o.interval_unit!=="once")orders.append(button(t[42],async()=>{if(confirm(t[42])){await api("cancel",{orderId:o.id});await dashboard();}}));}
   const rights=section(t[46]);for(const x of data.entitlements)rights.append(node("p",(serviceNames[x.service]||x.service)+" · "+local(x.status)+" · "+(x.ends_at?new Intl.DateTimeFormat(locale).format(new Date(x.ends_at)):"")));
   const resourceSection=section(t[31]);
   resourceSection.append(button(t[31],async()=>{const d=await api("resources?locale="+locale);
@@ -159,7 +159,13 @@
   const settings=section(t[52]);const change=form(t[52],async d=>{await auth("change-email",d);message(t[28]);});
   field(change,t[5],"email","email");field(change,t[39],"password","password");submit(change);settings.append(change);
   ui.append(button(t[18],requestForm));
-  if(account.platformAdmin){const a=section(t[43]);a.append(button(t[43],async()=>{const d=await api("admin");a.append(node("p",t[44]+": "+d.orders.length),node("p",t[45]+": "+d.requests.length));for(const r of d.requests){a.append(node("p",r.id+" · "+r.status));if(r.status==="submitted"){const f=form(t[18],async v=>{await api("admin-quote",{id:r.id,amountMinor:Number(v.amount)});message(t[27]);});field(f,"EUR × 100","amount","number");submit(f);a.append(f);}}for(const c of d.campaigns){
+  if(account.platformAdmin){const a=section(t[43]);a.append(button(t[43],async()=>{const d=await api("admin");a.append(node("p",t[44]+": "+d.orders.length),node("p",t[45]+": "+d.requests.length));
+  const refundLabel=({fr:"Rembourser intégralement",en:"Refund in full",ar:"استرداد المبلغ بالكامل",es:"Reembolsar íntegramente",pt:"Reembolsar integralmente"})[locale];
+  for(const tx of d.transactions.filter(x=>x.status==="paid")){const order=d.orders.find(o=>o.id===tx.order_id);if(!order)continue;
+   a.append(button(refundLabel+" · "+order.environment+" · "+tx.provider_id+" · "+(tx.gross_minor/100).toFixed(2)+" EUR",async()=>{
+    if(confirm(refundLabel+" · "+order.environment+" · "+(tx.gross_minor/100).toFixed(2)+" EUR ?")){await api("admin-refund",{id:tx.id});message(t[27]);await dashboard();}
+   }));}
+  for(const r of d.requests){a.append(node("p",r.id+" · "+r.status));if(r.status==="submitted"){const f=form(t[18],async v=>{await api("admin-quote",{id:r.id,amountMinor:Number(v.amount)});message(t[27]);});field(f,"EUR × 100","amount","number");submit(f);a.append(f);}}for(const c of d.campaigns){
    const f=form(c.title+" · "+local(c.status),async v=>{await api("admin-campaign",{id:c.id,status:v.status});message(t[27]);});
    f.append(node("p",c.description));field(f,t[8],"status","text",[["approved",t[25]],["suspended",t[35]],["rejected",t[26]]]);submit(f);a.append(f);
   }
@@ -179,12 +185,26 @@
   field(product,t[8],"interval","text",[["once",({fr:"Unique",en:"One-time",ar:"مرة واحدة",es:"Único",pt:"Único"})[locale]],["month","Monthly"],["year","Yearly"]]);
   field(product,t[8],"environment","text",[["sandbox","Sandbox"],["live","Live"]]);
   const plan=field(product,"PayPal Plan ID","paypalPlanId");plan.required=false;
+  const sandboxLabels={fr:["Créer le plan Sandbox","Plan Sandbox créé","Tester la commande Sandbox"],en:["Create Sandbox plan","Sandbox plan created","Test Sandbox order"],ar:["إنشاء خطة الاختبار","تم إنشاء خطة الاختبار","اختبار الطلب"],es:["Crear plan Sandbox","Plan Sandbox creado","Probar pedido Sandbox"],pt:["Criar plano Sandbox","Plano Sandbox criado","Testar pedido Sandbox"]}[locale];
+  let planNonce=crypto.randomUUID();product.addEventListener("input",()=>{planNonce=crypto.randomUUID();});
+  product.append(button(sandboxLabels[0],async()=>{
+   if(product.elements.environment.value!=="sandbox"){message(sandboxLabels[0]+" · Sandbox");return;}
+   const result=await api("admin-sandbox-plan",{label:product.elements.label.value,amountMinor:Number(product.elements.amountMinor.value),interval:product.elements.interval.value,nonce:planNonce});
+   plan.value=result.planId;message(sandboxLabels[1]);
+  }));
+  for(const p of d.products.filter(p=>p.environment==="sandbox"&&p.enabled&&p.approved_at)){
+   const f=form(p.label+" · Sandbox",async v=>{
+    const result=await api("checkout",{productId:p.id,organizationId:v.organizationId||"",nonce:crypto.randomUUID()});location.assign(result.approvalUrl);
+   });
+   if(p.service!=="premium")field(f,t[20],"organizationId");submit(f,sandboxLabels[2]);a.append(f);
+  }
   const approval=node("label");approval.className="pro-check";const check=node("input");check.type="checkbox";check.name="approved";approval.append(check,node("span",({fr:"Approuver et activer cette offre",en:"Approve and enable this offer",ar:"الموافقة على العرض وتفعيله",es:"Aprobar y activar esta oferta",pt:"Aprovar e ativar esta oferta"})[locale]));product.append(approval);submit(product);a.append(product);
   for(const o of d.organizations){const f=form(o.name,async v=>{await api("admin-verify",{organizationId:o.id,status:v.status});message(t[27]);});field(f,t[20],"status","text",[["verified",t[25]],["suspended",t[35]],["pending",t[17]]]);submit(f);a.append(f);}}));}
  }
  async function initialize(){
   const s=await auth("session");account=s.account;siteKey=s.turnstileSiteKey;
   const q=new URLSearchParams(location.search),purpose=q.get("purpose"),secret=q.get("token");
+  if(q.has("receipt")&&account){const payment=q.get("receipt");history.replaceState(null,"",location.pathname);if(/^[A-Za-z0-9-]{5,80}$/.test(payment))location.assign("/api/pro/receipt?payment="+encodeURIComponent(payment));}
   if(purpose&&secret){history.replaceState(null,"",location.pathname);linkPage(purpose,secret);return;}
   if(q.has("return")&&account){const id=q.get("return");history.replaceState(null,"",location.pathname);await api("capture",{orderId:id});}
   if(account){const invite=sessionStorage.getItem("pro-invite");if(invite){sessionStorage.removeItem("pro-invite");linkPage("invite",invite);}else await dashboard();}

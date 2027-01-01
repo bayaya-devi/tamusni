@@ -274,7 +274,7 @@ export async function publicResponse(context,locale,path) {
   if(!item){result=notFound(locale);title='404';status=404;robots='noindex,follow';}
   else{result=proSponsoredPage(item,locale);title=item.title;description=item.description.slice(0,160);imageUrl=item.image_url||'';}
  }
- else if(path==='pro/'){result=proPage(locale);title='TAMUSNI Pro';description=defaultDescriptions[locale];extraStyles='<link rel="stylesheet" href="/pro.css?v=1">';extraScripts='<script src="/pro-app.js?v=1" defer></script>';if(url.searchParams.has('token')||url.searchParams.has('return'))robots='noindex,nofollow';}
+ else if(path==='pro/'){result=proPage(locale);title='TAMUSNI Pro';description=defaultDescriptions[locale];extraStyles='<link rel="stylesheet" href="/pro.css?v=1">';extraScripts='<script src="/pro-app.js?v=2" defer></script>';if(url.searchParams.has('token')||url.searchParams.has('return'))robots='noindex,nofollow';}
  else if(path==='business/'){result=businessPublicPage(locale,session);title='TAMUSNI Business';description='TAMUSNI Business — campagnes sponsorisées validées, paiement sécurisé et mesure transparente.';extraStyles='<link rel="stylesheet" href="/business.css?v=1">';bodyRole='business-public';}
  else if(path==='business/espace/'){
   if(!session)return Response.redirect(`${origin}/${locale}/connexion/?next=${encodeURIComponent(`/${locale}/business/espace/`)}`,302);

@@ -1,6 +1,6 @@
 import { queueProNotice } from "../../_lib/pro-mail.js";
 import { json, readBody } from "../../_lib/auth.js";
-import { paypalConfig, paypalAccess, paypalCall, paypalMinor, validateOrderUnit, validateCapture, recordProPayment } from "../../_lib/pro-paypal.js";
+import { paypalConfig, paypalAccess, paypalCall, paypalMinor, validateOrderUnit, validateCapture, recordProPayment, refundPaymentId } from "../../_lib/pro-paypal.js";
 
 export async function onRequestPost({request,env}) {
   try {
@@ -52,25 +52,33 @@ export async function onRequestPost({request,env}) {
       return json({received:true});
     }
     if(["PAYMENT.CAPTURE.REFUNDED","PAYMENT.SALE.REFUNDED","PAYMENT.CAPTURE.REVERSED","CUSTOMER.DISPUTE.CREATED"].includes(type)) {
-      const capture=resource.id&&type!=="CUSTOMER.DISPUTE.CREATED"?resource.id:
-        resource.disputed_transactions?.[0]?.seller_transaction_id||resource.supplementary_data?.related_ids?.capture_id;
-      const transaction=await env.DB.prepare("SELECT t.order_id FROM pro_transactions t JOIN pro_orders o ON o.id=t.order_id WHERE t.provider_id=? AND o.environment=?")
+      const capture=refundPaymentId(type,resource);
+      const transaction=await env.DB.prepare("SELECT t.order_id,t.gross_minor,t.currency,o.account_id FROM pro_transactions t JOIN pro_orders o ON o.id=t.order_id WHERE t.provider_id=? AND o.environment=? AND t.status='paid'")
         .bind(capture||"",environment).first();
       if(!transaction)return json({error:"Transaction requires reconciliation"},409);
-      await env.DB.batch([
+      const changes=[
         env.DB.prepare("UPDATE pro_entitlements SET status='suspended' WHERE order_id=?").bind(transaction.order_id),
-        env.DB.prepare("UPDATE pro_orders SET status='review',updated_at=? WHERE id=?").bind(stamp,transaction.order_id),
-        env.DB.prepare("INSERT OR IGNORE INTO pro_webhook_events(id,event_type,processed_at) VALUES(?,?,?)").bind(event.id,type,stamp)]);
+        env.DB.prepare("UPDATE pro_orders SET status='review',updated_at=? WHERE id=?").bind(stamp,transaction.order_id)];
+      if(["PAYMENT.CAPTURE.REFUNDED","PAYMENT.SALE.REFUNDED"].includes(type)) {
+        const amount=paypalMinor(resource.amount?.value||resource.amount?.total),currency=resource.amount?.currency_code||resource.amount?.currency;
+        if(resource.id&&amount>0&&amount<=transaction.gross_minor&&currency===transaction.currency)
+          changes.push(env.DB.prepare("INSERT OR IGNORE INTO pro_transactions(id,order_id,provider_id,event_type,gross_minor,currency,status,created_at) VALUES(?,?,?,?,?,?,'refunded',?)")
+            .bind(crypto.randomUUID(),transaction.order_id,resource.id,"refund:"+capture,amount,currency,stamp));
+      }
+      changes.push(env.DB.prepare("INSERT OR IGNORE INTO pro_webhook_events(id,event_type,processed_at) VALUES(?,?,?)").bind(event.id,type,stamp));
+      await env.DB.batch(changes);
+      if(environment==="live"&&type!=="CUSTOMER.DISPUTE.CREATED")await queueProNotice(env,{accountId:transaction.account_id,type:"refund",key:resource.id||event.id}).catch(()=>console.error("pro_notice_queue_failed"));
       return json({received:true});
     }
     if(["BILLING.SUBSCRIPTION.CANCELLED","BILLING.SUBSCRIPTION.SUSPENDED","BILLING.SUBSCRIPTION.EXPIRED","BILLING.SUBSCRIPTION.PAYMENT.FAILED"].includes(type)) {
-      const order=await env.DB.prepare("SELECT id FROM pro_orders WHERE provider_id=? AND environment=?").bind(resource.id||"",environment).first();
+      const order=await env.DB.prepare("SELECT id,account_id FROM pro_orders WHERE provider_id=? AND environment=?").bind(resource.id||"",environment).first();
       if(!order)return json({error:"Unknown subscription"},404);
       const current=await paypalCall(config,token,"/v1/billing/subscriptions/"+encodeURIComponent(resource.id));
       if(type==="BILLING.SUBSCRIPTION.CANCELLED"&&current.status==="CANCELLED")
         await env.DB.prepare("UPDATE pro_orders SET status='cancelled',updated_at=? WHERE id=?").bind(stamp,order.id).run();
       else if(["SUSPENDED","EXPIRED"].includes(current.status))
         await env.DB.prepare("UPDATE pro_entitlements SET status='suspended' WHERE order_id=?").bind(order.id).run();
+      if(environment==="live")await queueProNotice(env,{accountId:order.account_id,type:type==="BILLING.SUBSCRIPTION.PAYMENT.FAILED"?"failed":type==="BILLING.SUBSCRIPTION.CANCELLED"?"cancel":"expiry",key:event.id}).catch(()=>console.error("pro_notice_queue_failed"));
     }
     await env.DB.prepare("INSERT OR IGNORE INTO pro_webhook_events(id,event_type,processed_at) VALUES(?,?,?)").bind(event.id,type,stamp).run();
     return json({received:true});
