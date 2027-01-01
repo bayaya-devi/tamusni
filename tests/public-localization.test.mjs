@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { localizeArticle, translationChunks, processTranslationQueue } from '../functions/_lib/public-localization.js';
+import { localizeArticle, localizeRows, translationChunks, processTranslationQueue } from '../functions/_lib/public-localization.js';
 import { publicResponse } from '../functions/_lib/public-frontend.js';
 import { onRequestGet as listContent } from '../functions/api/content.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -30,6 +30,18 @@ test('uses the actual source language, including for French requests', async () 
   assert.equal(await localizeArticle({ env: {} }, 'en', item, { title: 'Stale' }), item);
   assert.equal(await localizeArticle({ env: {} }, 'fr', item, french), french);
   assert.equal(await localizeArticle({ env: {} }, 'fr', item, null), null);
+});
+
+test('public reads never invoke AI or mutate translation state', async () => {
+  const context = { env: {
+    AI: { run() { throw new Error('Unexpected AI call'); } },
+    DB: { prepare() { throw new Error('Unexpected database write'); } }
+  } };
+  const item = { id: 'one', source_language: 'fr', body: 'Texte source '.repeat(100) };
+  assert.equal(await localizeArticle(context, 'en', item, { title: 'Incomplete', body: 'Short' }), null);
+  assert.equal(await localizeArticle(context, 'en', item, null), null);
+  const rows = [item];
+  assert.equal(await localizeRows(context, 'en', rows), rows);
 });
 
 test('French listings use ready translations for non-French sources', async () => {

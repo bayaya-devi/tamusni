@@ -75,8 +75,8 @@ const icon = name => {
 const href = (locale, path = '') => `/${locale}/${path}`;
 const articleHref = (locale, item) => href(locale, `articles/${encodeURIComponent(item.slug)}/`);
 const localizedCategory=(locale,value)=>{const index=value==='Intelligence'?0:category.indexOf(value);return index<0?(extraCategoryNames[locale][value]||value):names[locale][index];};
-const storyTitle=(locale,item)=>item.localized_title||(locale==='fr'?item.title:copy[locale].unavailable);
-const storyExcerpt=(locale,item)=>item.localized_excerpt||(locale==='fr'?item.excerpt:'');
+const storyTitle=(locale,item)=>item.localized_title||(locale===(item.source_language||'fr')?item.title:copy[locale].unavailable);
+const storyExcerpt=(locale,item)=>item.localized_excerpt||(locale===(item.source_language||'fr')?item.excerpt:'');
 const date = (value, locale) => { try { return new Intl.DateTimeFormat(locale, { day:'numeric', month:'long', year:'numeric' }).format(new Date(value)); } catch { return ''; } };
 const illustratedCovers=new Set(['nasa-lunar-landers-2028','ai-history-anthropic','imap-heliosphere','esa-orbital-network','ai-history-openai','editorial-mars-network','editorial-sarsat-rescue','editorial-webb-ic348']);
 const optimizedCover=url=>typeof url==='string'&&url.endsWith('.svg')&&illustratedCovers.has(url.split('/').pop().slice(0,-4))?url.slice(0,-4)+'.webp':url;
