@@ -1,0 +1,50 @@
+import { queueProNotice } from "./pro-mail.js";
+export function watchCriteria(input) {
+ const terms=(Array.isArray(input?.terms)?input.terms:[]).map(x=>String(x).trim().slice(0,80)).filter(Boolean).slice(0,12);
+ const languages=(Array.isArray(input?.languages)?input.languages:[]).filter(x=>["fr","ar","en","es","pt"].includes(x)).slice(0,5);
+ const frequency=["daily","weekly","monthly"].includes(input?.frequency)?input.frequency:"weekly";
+ return {terms:[...new Set(terms)],languages:[...new Set(languages)],frequency};
+}
+export async function watchEligible(db,org) {
+ return Boolean(await db.prepare(`SELECT 1 FROM pro_entitlements e JOIN pro_orders o ON o.id=e.order_id
+ JOIN pro_organizations g ON g.id=e.organization_id WHERE e.organization_id=? AND e.service='intelligence'
+ AND e.status='active' AND o.environment='live' AND g.verification='verified' AND (e.ends_at IS NULL OR e.ends_at>?) LIMIT 1`)
+ .bind(org,new Date().toISOString()).first());
+}
+export async function runProWatches(env) {
+ const db=env.DB,now=new Date().toISOString(),lease=new Date(Date.now()+300000).toISOString();
+ const due=(await db.prepare("SELECT * FROM pro_watch_configs WHERE status='active' AND next_at<=? AND (lease_until IS NULL OR lease_until<?) ORDER BY next_at LIMIT 20").bind(now,now).all()).results;
+ let completed=0,failed=0;
+ for(const w of due) {
+  const claim=await db.prepare("UPDATE pro_watch_configs SET lease_until=? WHERE id=? AND status='active' AND next_at<=? AND (lease_until IS NULL OR lease_until<?) RETURNING id").bind(lease,w.id,now,now).first();
+  if(!claim)continue;
+  try {
+   if(!await watchEligible(db,w.organization_id)){await db.prepare("UPDATE pro_watch_configs SET status='paused',lease_until=NULL WHERE id=?").bind(w.id).run();continue;}
+   const criteria=watchCriteria(JSON.parse(w.criteria_json));
+   if(!criteria.terms.length||!criteria.languages.length)throw new Error("CRITERIA");
+   const interval={daily:1,weekly:7,monthly:30}[criteria.frequency];
+   const from=new Date(Date.parse(w.next_at)-interval*86400000).toISOString();
+   const rows=(await db.prepare(`SELECT c.id,c.slug,c.title,c.category,c.published_at,c.source_language,s.url,s.publisher
+     FROM content_items c JOIN content_sources s ON s.content_id=c.id
+     WHERE c.status='published' AND c.published_at>? AND c.published_at<=?
+     ORDER BY c.published_at DESC LIMIT 500`).bind(from,w.next_at).all()).results;
+   const seen=new Set(),matches=[];
+   for(const r of rows){
+    if(!criteria.languages.includes(r.source_language||"fr")||!/^https:\/\//i.test(r.url)||seen.has(r.id))continue;
+    if(!criteria.terms.some(term=>(r.title+" "+r.category).toLocaleLowerCase().includes(term.toLocaleLowerCase())))continue;
+    seen.add(r.id);matches.push({title:r.title,slug:r.slug,language:r.source_language||"fr",source:r.url,publisher:r.publisher,date:r.published_at});
+   }
+   const period=w.next_at;
+   await db.batch([
+    db.prepare("INSERT OR IGNORE INTO pro_reports(id,config_id,period_key,body,sources_json,created_at) VALUES(?,?,?,?,?,?)").bind(crypto.randomUUID(),w.id,period,JSON.stringify({matches,from,to:period}),JSON.stringify(matches.map(x=>x.source)),now),
+    db.prepare("UPDATE pro_watch_configs SET next_at=?,lease_until=NULL WHERE id=? AND lease_until=?").bind(new Date(Date.parse(period)+interval*86400000).toISOString(),w.id,lease)
+   ]);
+   if(w.notify_email) {
+    const owners=(await db.prepare("SELECT account_id FROM pro_members WHERE organization_id=? AND role='owner'").bind(w.organization_id).all()).results;
+    for(const owner of owners)await queueProNotice(env,{accountId:owner.account_id,type:"report",key:w.id+":"+period+":"+owner.account_id}).catch(()=>console.error("pro_notice_queue_failed"));
+   }
+   completed++;
+  } catch {failed++;await db.prepare("UPDATE pro_watch_configs SET lease_until=NULL WHERE id=? AND lease_until=?").bind(w.id,lease).run();}
+ }
+ return {completed,failed};
+}

@@ -1,3 +1,4 @@
+import { activeProCampaign, proCampaignToken, proSponsored } from './pro-campaign.js';
 import { requireSession } from './auth.js';
 import { localizeArticle, localizeRows } from './public-localization.js';
 import { adsEnabled, adsenseClient } from './ads-config.js';
@@ -107,8 +108,8 @@ const hreflangs = (basePath, origin) => alternateLocalesForPage.map(l => `<link 
 export function layout({locale, title, description, path, main, session, origin, robots='index,follow', structuredData=[], imageUrl='',alternateLocales=locales,roleNavigation='',extraStyles='',extraScripts='',bodyRole='',googleSiteVerification='',adsenseClientId='',includeAdsenseVerificationScript=false}) {
   const t=copy[locale]; const rtl=locale==='ar'; const brand=rtl?'tamusni-ar.png':'tamusni-latin.png';
   const labels=institutionLabels[locale];
-  const businessLabel={fr:'Entreprises',en:'Business',ar:'الأعمال',es:'Empresas',pt:'Empresas'}[locale];
-  const nav=sections.map((section,i)=>`<a href="${href(locale,section+'/')}" ${path===section+'/'?'aria-current="page"':''}><span class="menu-number">0${i+1}</span>${names[locale][i]}${icon('chevron')}</a>`).join('')+`<a href="${href(locale,'business/')}" ${path==='business/'?'aria-current="page"':''}><span class="menu-number">B</span>${businessLabel}${icon('chevron')}</a>`;
+  const businessLabel='TAMUSNI Pro';
+  const nav=sections.map((section,i)=>`<a href="${href(locale,section+'/')}" ${path===section+'/'?'aria-current="page"':''}><span class="menu-number">0${i+1}</span>${names[locale][i]}${icon('chevron')}</a>`).join('')+`<a href="${href(locale,'pro/')}" ${path==='pro/'?'aria-current="page"':''}><span class="menu-number">B</span>${businessLabel}${icon('chevron')}</a>`;
   const current=path?path:''; const canonical=`${origin}/${locale}/${current}`;
   const socialImage=imageUrl?new URL(imageUrl,origin).href:`${origin}/brand/tamusni-latin.png`;
   alternateLocalesForPage = alternateLocales;
@@ -259,7 +260,7 @@ const notFound=(locale)=>{
 export async function publicResponse(context,locale,path) {
  const url=new URL(context.request.url); const origin=(context.env.PUBLIC_SITE_URL||url.origin).replace(/\/$/,''); const session=await requireSession(context).catch(()=>null); const t=copy[locale]; const defaultDescriptions={fr:'TAMUSNI — Technologies, sciences et futur.',ar:'تاموسني — التكنولوجيا والعلوم والمستقبل.',en:'TAMUSNI — Technology, science and the future.',es:'TAMUSNI — Tecnología, ciencia y futuro.',pt:'TAMUSNI — Tecnologia, ciência e futuro.'}; let result, title='TAMUSNI', description=defaultDescriptions[locale];
  let extraStyles='',extraScripts='',bodyRole='';
- const adsenseClientId=adsenseClient(context.env); const showAds=adsEnabled(context.env); const normalizedPath=path.replace(/\/$/,''); const includeAdsenseVerificationScript=Boolean(adsenseClientId)&&(!path||sections.includes(normalizedPath)||path.startsWith('articles/')||institutionalSlugs.includes(normalizedPath)||['mentions-legales','confidentialite','cookies','conditions-utilisation'].includes(normalizedPath)); let status=200,robots='index,follow',structuredData=[],imageUrl='',alternateLocales=locales;
+ const adFree=await proAdFree(context).catch(()=>false); const adsenseClientId=adFree?'':adsenseClient(context.env); const showAds=!adFree&&adsEnabled(context.env); const normalizedPath=path.replace(/\/$/,''); const includeAdsenseVerificationScript=Boolean(adsenseClientId)&&(!path||sections.includes(normalizedPath)||path.startsWith('articles/')||institutionalSlugs.includes(normalizedPath)||['mentions-legales','confidentialite','cookies','conditions-utilisation'].includes(normalizedPath)); let status=200,robots='index,follow',structuredData=[],imageUrl='',alternateLocales=locales;
  if(!path){result=await home(context,locale,showAds,session);title=t.home;structuredData=[{"@context":"https://schema.org","@type":"WebSite",name:"TAMUSNI",url:`${origin}/${locale}/`,description},{"@context":"https://schema.org","@type":"Organization",name:"TAMUSNI",url:origin,logo:`${origin}/brand/tamusni-latin.png`,email:"aetbconseil@gmail.com"}];}
  else if(sections.includes(path.replace(/\/$/,''))){const index=sections.indexOf(path.replace(/\/$/,''));result=await rubric(context,locale,index);title=names[locale][index];}
  else if(path==='recherche/'){result=await globalSearch(context,locale);title=t.search;robots='noindex,follow';}
@@ -268,6 +269,12 @@ export async function publicResponse(context,locale,path) {
   else if(path==='verifier-email/'){result=verificationPage(locale);title=t.email;robots='noindex,nofollow';}
   else if(path==='reinitialiser-mot-de-passe/'){result=resetPasswordPage(locale);title=t.resetTitle;robots='noindex,nofollow';}
  else if(path==='mon-espace/'){result=await dashboard(context,locale,session);if(!result)return Response.redirect(`${origin}/${locale}/connexion/`,302);title=t.dashboard;robots='noindex,nofollow';}
+ else if(/^pro\/sponsorise\/[a-f0-9-]{36}\/$/.test(path)){
+  const item=await proSponsored(context.env.DB,path.split('/')[2]).catch(()=>null);
+  if(!item){result=notFound(locale);title='404';status=404;robots='noindex,follow';}
+  else{result=proSponsoredPage(item,locale);title=item.title;description=item.description.slice(0,160);imageUrl=item.image_url||'';}
+ }
+ else if(path==='pro/'){result=proPage(locale);title='TAMUSNI Pro';description=defaultDescriptions[locale];extraStyles='<link rel="stylesheet" href="/pro.css?v=1">';extraScripts='<script src="/pro-app.js?v=1" defer></script>';if(url.searchParams.has('token')||url.searchParams.has('return'))robots='noindex,nofollow';}
  else if(path==='business/'){result=businessPublicPage(locale,session);title='TAMUSNI Business';description='TAMUSNI Business — campagnes sponsorisées validées, paiement sécurisé et mesure transparente.';extraStyles='<link rel="stylesheet" href="/business.css?v=1">';bodyRole='business-public';}
  else if(path==='business/espace/'){
   if(!session)return Response.redirect(`${origin}/${locale}/connexion/?next=${encodeURIComponent(`/${locale}/business/espace/`)}`,302);
@@ -276,10 +283,19 @@ export async function publicResponse(context,locale,path) {
  else if(['mentions-legales/','confidentialite/','cookies/','conditions-utilisation/'].includes(path)){result=legal(locale,path.slice(0,-1));title=path==='mentions-legales/'?t.legal:path==='confidentialite/'?t.privacy:path==='conditions-utilisation/'?termsTitle[locale]:t.cookies;}
  else if(institutionalSlugs.includes(path.replace(/\/$/,''))){const page=institutional(locale,path.replace(/\/$/,''));result=page.main;title=page.title;description=page.description;}
  else {result=notFound(locale);title='404';status=404;robots='noindex,follow';}
- if(status===200&&robots==='index,follow'&&path!=='business/')result+=await businessPlacement(context,locale,path||'/');
+ if(status===200&&robots==='index,follow'&&path!=='business/'&&path!=='pro/'&&!path.startsWith('pro/sponsorise/')&&!adFree){
+  const campaign=await activeProCampaign(context.env.DB).catch(()=>null);
+  if(campaign&&context.env.SESSION_SECRET){
+   const token=await proCampaignToken(campaign.id,context.env.SESSION_SECRET);
+   const label={fr:'Publicité',ar:'إعلان',en:'Advertisement',es:'Publicidad',pt:'Publicidade'}[locale];
+   const safe=(v)=>esc(v);
+   result+=`<aside class="business-placement section-wrap" data-pro-campaign="${safe(token)}"><span class="eyebrow">${label}</span><a href="${safe(campaign.destination_url)}" target="_blank" rel="sponsored noopener noreferrer" data-pro-click><span>${campaign.image_url?`<img src="${safe(campaign.image_url)}" alt="" loading="lazy">`:""}<strong>${safe(campaign.title)}</strong><small>${safe(campaign.description)}</small></span></a></aside>`;
+   extraScripts+='<script src="/pro-delivery.js?v=1" defer></script>';
+  }else result+=await businessPlacement(context,locale,path||'/');
+ }
  if(path.startsWith('articles/'))extraStyles+='<link rel="stylesheet" href="/comments.css?v=1">';
  if(path==='inscription/')result=result.replace(t.terms,`<a href="${href(locale,'conditions-utilisation/')}">${t.terms}</a>`);
- let html=layout({locale,title,description,path,main:result,session,origin,robots,structuredData,imageUrl,alternateLocales,extraStyles:`${extraStyles}<link rel="stylesheet" href="/business.css?v=1">`,extraScripts:`${extraScripts}<script src="/business-delivery.js?v=1" defer></script>`,bodyRole,googleSiteVerification:context.env.GOOGLE_SITE_VERIFICATION||'',adsenseClientId,includeAdsenseVerificationScript:includeAdsenseVerificationScript&&status===200}).replace('</head>','<script src="/api-client.js" defer></script></head>');
+ let html=layout({locale,title,description,path,main:result,session,origin,robots,structuredData,imageUrl,alternateLocales,extraStyles:`${extraStyles}<link rel="stylesheet" href="/business.css?v=1">`,extraScripts:`${extraScripts}<script src="/business-delivery.js?v=1" defer></script>`,bodyRole,googleSiteVerification:context.env.GOOGLE_SITE_VERIFICATION||'',adsenseClientId,includeAdsenseVerificationScript:includeAdsenseVerificationScript&&status===200&&!adFree}).replace('</head>','<script src="/api-client.js" defer></script></head>');
  html=html.replace('</head>','<script src="/auth-return.js?v=2" defer></script></head>');
  if(showAds)html=html.replace('</head>','<script src="/consent.js?v=3" defer></script><script src="/ads-client.js?v=3" defer></script></head>');
  const verificationActive=includeAdsenseVerificationScript&&status===200;
@@ -290,3 +306,5 @@ export async function publicResponse(context,locale,path) {
  const contentSecurityPolicy=`default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com https://static.cloudflareinsights.com${verificationActive?' https://pagead2.googlesyndication.com https://ep2.adtrafficquality.google':''}; connect-src 'self' https://challenges.cloudflare.com${adsenseConnectionSources}; frame-src 'self' https://challenges.cloudflare.com${adsenseFrameSources}`;
  return new Response(html,{status,headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Content-Security-Policy':contentSecurityPolicy,'Strict-Transport-Security':'max-age=31536000','X-Frame-Options':'DENY','X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=()'}});
 }
+import { proPage, proSponsoredPage } from './pro-frontend.js';
+import { proAdFree } from './pro-auth.js';

@@ -1,0 +1,147 @@
+import { watchCriteria, runProWatches } from "../functions/_lib/pro-watch.js";
+import { onRequestPost as authPost } from "../functions/api/pro/auth/[action].js";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { readFileSync } from "node:fs";
+import { proCreateSession, proSession, proChallenge, proConsume, proCanManage, proAdFree, proCookie } from "../functions/_lib/pro-auth.js";
+import { paypalConfig, paypalMinor, validateOrderUnit, validateCapture, recordProPayment } from "../functions/_lib/pro-paypal.js";
+import { onRequestPost as webhook } from "../functions/api/pro/paypal-webhook.js";
+
+function database() {
+ const sqlite=new DatabaseSync(":memory:");
+ sqlite.exec("PRAGMA foreign_keys=ON");
+ sqlite.exec("CREATE TABLE security_rate_limits(bucket_hash TEXT PRIMARY KEY,action TEXT,attempts INTEGER,window_started_at TEXT,blocked_until TEXT,updated_at TEXT)");
+ sqlite.exec(readFileSync(new URL("../migrations/0053_tamusni_pro.sql",import.meta.url),"utf8"));
+ const prepare=sql=>{
+  const statement=sqlite.prepare(sql);
+  const bind=(...args)=>({
+   first:async()=>statement.get(...args)||null,
+   all:async()=>({results:statement.all(...args)}),
+   run:async()=>({meta:{changes:Number(statement.run(...args).changes)}})
+  });
+  return {...bind(),bind};
+ };
+ return {sqlite,prepare,batch:async statements=>{sqlite.exec("BEGIN");try{const r=[];for(const s of statements)r.push(await s.run());sqlite.exec("COMMIT");return r;}catch(e){sqlite.exec("ROLLBACK");throw e;}}};
+}
+const stamp="2027-01-01T00:00:00.000Z";
+function seed(db) {
+ db.sqlite.exec(`INSERT INTO pro_accounts(id,email,name,password_hash,locale,profile_type,verified_at,created_at,updated_at) VALUES
+ ('a','a@example.test','A','hash','fr','individual','${stamp}','${stamp}','${stamp}'),
+ ('b','b@example.test','B','hash','fr','company','${stamp}','${stamp}','${stamp}');
+ INSERT INTO pro_organizations(id,name,kind,verification,created_at) VALUES ('org','Org','company','verified','${stamp}');
+ INSERT INTO pro_members VALUES ('org','b','owner');
+ INSERT INTO pro_products(id,service,label,amount_minor,currency,seats,duration_days,interval_unit,environment,enabled,created_at) VALUES
+ ('p','premium','Premium',1000,'EUR',1,30,'once','live',1,'${stamp}');
+ INSERT INTO pro_orders(id,account_id,product_id,amount_minor,currency,environment,request_key,created_at,updated_at) VALUES
+ ('o','a','p',1000,'EUR','live','key','${stamp}','${stamp}');`);
+}
+test("Pro sessions are distinct and revoked versions cease to work",async()=>{
+ const db=database();seed(db);
+ const cookie=await proCreateSession(db,{id:"a",session_version:1},true);
+ const context={env:{DB:db},request:new Request("https://tamusni.science/",{headers:{cookie:cookie.split(";")[0]}})};
+ assert.equal((await proSession(context)).id,"a");
+ assert.equal(await proSession({...context,request:new Request(context.request.url,{headers:{cookie:"tamusni_session=abc"}})}),null);
+ db.sqlite.exec("UPDATE pro_accounts SET session_version=2 WHERE id='a'");
+ assert.equal(await proSession(context),null);
+ assert.match(proCookie("x"),/Secure; HttpOnly; SameSite=Lax/);
+});
+test("verification challenges expire and can only be consumed once",async()=>{
+ const db=database();seed(db);const token=await proChallenge(db,"a","verify");
+ assert.equal((await proConsume(db,token,"verify")).account_id,"a");
+ assert.equal(await proConsume(db,token,"verify"),null);
+ const expired=await proChallenge(db,"a","reset",null,-1);
+ assert.equal(await proConsume(db,expired,"reset"),null);
+});
+test("organization management requires membership and MFA",async()=>{
+ const db=database();seed(db);const c={env:{DB:db}};
+ assert.equal(await proCanManage(c,{id:"a",mfa:1},"org"),false);
+ assert.equal(await proCanManage(c,{id:"b",mfa:0},"org"),false);
+ assert.equal(await proCanManage(c,{id:"b",mfa:1},"org"),true);
+});
+test("PayPal validates currency, merchant, amounts and live gate",()=>{
+ assert.equal(paypalMinor("12.34"),1234);assert.equal(paypalMinor("1.234"),null);
+ assert.throws(()=>paypalConfig({},"live"));
+ const o={id:"o",amount_minor:1000,currency:"EUR"};
+ assert.equal(validateOrderUnit({custom_id:"o",payee:{merchant_id:"m"},amount:{currency_code:"EUR",value:"10.00"}},o,"m"),true);
+ assert.equal(validateOrderUnit({custom_id:"o",payee:{merchant_id:"other"},amount:{currency_code:"EUR",value:"10.00"}},o,"m"),false);
+ assert.equal(validateCapture({id:"c",status:"COMPLETED",amount:{currency_code:"USD",value:"10.00"}},o),false);
+});
+test("payment replay grants once and suspended orders cannot be revived",async()=>{
+ const db=database();seed(db);const order={id:"o",amount_minor:1000,currency:"EUR"};
+ const payment={id:"capture",amount:1000,eventId:"ev",eventType:"capture",endsAt:new Date(Date.now()+86400000).toISOString()};
+ await recordProPayment(db,order,payment);
+ await recordProPayment(db,order,{...payment,eventId:"ev2",endsAt:new Date(Date.now()+999999999).toISOString()});
+ assert.equal(db.sqlite.prepare("SELECT count(*) n FROM pro_transactions").get().n,1);
+ assert.equal(db.sqlite.prepare("SELECT ends_at FROM pro_entitlements").get().ends_at,payment.endsAt);
+ db.sqlite.exec("UPDATE pro_orders SET status='review'; UPDATE pro_entitlements SET status='suspended'");
+ await recordProPayment(db,order,{...payment,id:"late",eventId:"late"});
+ assert.equal(db.sqlite.prepare("SELECT status FROM pro_orders").get().status,"review");
+ assert.equal(db.sqlite.prepare("SELECT status FROM pro_entitlements").get().status,"suspended");
+});
+test("sandbox and expired entitlements do not suppress ads",async()=>{
+ const db=database();seed(db);
+ const cookie=await proCreateSession(db,{id:"a",session_version:1},true);
+ const c={env:{DB:db},request:new Request("https://tamusni.science",{headers:{cookie:cookie.split(";")[0]}})};
+ assert.equal(await proAdFree(c),false);
+ await recordProPayment(db,{id:"o",amount_minor:1000,currency:"EUR"},{id:"c",amount:1000,eventId:"e",eventType:"capture",endsAt:new Date(Date.now()+86400000).toISOString()});
+ assert.equal(await proAdFree(c),true);
+ db.sqlite.exec("UPDATE pro_orders SET environment='sandbox'");
+ assert.equal(await proAdFree(c),false);
+});
+test("unconfigured webhook fails closed",async()=>{
+ const r=await webhook({request:new Request("https://tamusni.science/api/pro/paypal-webhook?environment=live",{method:"POST",body:"{}"}),env:{}});
+ assert.equal(r.status,503);
+});
+
+test("watch criteria are bounded and an empty queue is safe",async()=>{
+ const db=database();
+ assert.deepEqual(watchCriteria({terms:[" AI ","AI"],languages:["fr","invalid"],frequency:"bad"}),{terms:["AI"],languages:["fr"],frequency:"weekly"});
+ assert.deepEqual(await runProWatches({DB:db}),{completed:0,failed:0});
+});
+test("Pro registration requires email confirmation and reset tokens are single use",async()=>{
+ const db=database(),env={DB:db,SESSION_SECRET:"test-only-secret-at-least-32-characters",BREVO_API_KEY:"test-only",TURNSTILE_REQUIRED:"false"};
+ const previous=globalThis.fetch,mail=[];
+ globalThis.fetch=async(url,options)=>{if(String(url).includes("api.brevo.com")){mail.push(JSON.parse(options.body));return new Response("{}",{status:201});}throw Error("Unexpected fetch");};
+ const call=(action,data)=>authPost({env,params:{action},request:new Request("https://tamusni.science/api/pro/auth/"+action,{method:"POST",headers:{Origin:"https://tamusni.science","Content-Type":"application/json"},body:JSON.stringify(data)})});
+ try {
+  const credentials={email:"pro-test@example.test",password:"long-test-password-123",locale:"fr"};
+  assert.equal((await call("register",{...credentials,name:"Test Pro",profileType:"individual",termsAccepted:true})).status,202);
+  assert.equal(mail.length,1);
+  assert.equal((await call("login",credentials)).status,401);
+  const token=mail[0].textContent.match(/token=([a-f0-9]{64})/)[1];
+  assert.equal((await call("verify",{token})).status,200);
+  assert.equal((await call("verify",{token})).status,400);
+  const login=await call("login",credentials);assert.equal(login.status,200);assert.match(login.headers.get("Set-Cookie"),/__Host-tamusni_pro=/);
+  assert.equal((await call("forgot",credentials)).status,202);
+  const reset=mail[1].textContent.match(/token=([a-f0-9]{64})/)[1];
+  assert.equal((await call("reset",{token:reset,password:"another-long-password-123"})).status,200);
+  assert.equal((await call("reset",{token:reset,password:"another-long-password-123"})).status,400);
+ } finally {globalThis.fetch=previous;}
+});
+test("Pro writes reject missing origin",async()=>{
+ const r=await authPost({env:{},params:{action:"register"},request:new Request("https://tamusni.science/api/pro/auth/register",{method:"POST",body:"{}"})});
+ assert.equal(r.status,403);
+});
+import { proPublicUrl, proCampaignToken, verifyProCampaignToken, proCampaignEligible } from "../functions/_lib/pro-campaign.js";
+import { proHasService } from "../functions/_lib/pro-auth.js";
+test("campaign URLs and signed tracking tokens fail closed",async()=>{
+ assert.equal(proPublicUrl("http://example.com"),null);
+ assert.equal(proPublicUrl("https://127.0.0.1/"),null);
+ assert.equal(proPublicUrl("https://user:pass@example.com"),null);
+ const token=await proCampaignToken("12345678-1234-1234-1234-123456789abc","secret");
+ assert.equal(await verifyProCampaignToken(token,"secret"),"12345678-1234-1234-1234-123456789abc");
+ assert.equal(await verifyProCampaignToken(token,"wrong"),null);
+});
+test("paid organization access is isolated and requires verified status",async()=>{
+ const db=database();seed(db);
+ db.sqlite.exec("UPDATE pro_orders SET organization_id='org'; UPDATE pro_products SET service='business'");
+ await recordProPayment(db,{id:"o",amount_minor:1000,currency:"EUR"},{id:"cap",amount:1000,eventId:"e",eventType:"capture",endsAt:new Date(Date.now()+86400000).toISOString()});
+ const entitlement=db.sqlite.prepare("SELECT id FROM pro_entitlements").get().id;
+ db.sqlite.prepare("INSERT INTO pro_seats VALUES(?,?,?,NULL)").run(entitlement,"b",stamp);
+ assert.equal(await proHasService(db,"b","premium"),true);
+ assert.equal(await proHasService(db,"a","premium"),false);
+ db.sqlite.exec("UPDATE pro_organizations SET verification='suspended'");
+ assert.equal(await proHasService(db,"b","premium"),false);
+ assert.equal(await proCampaignEligible(db,"o","org"),null);
+});

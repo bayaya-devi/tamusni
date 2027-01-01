@@ -34,6 +34,20 @@ jobs:
             appendFileSync(process.env.GITHUB_OUTPUT,kind+"="+Boolean(data.due)+"\n");
           }
           NODE
+      - name: Retry Pro transactional messages and watches
+        if: github.event_name == 'schedule'
+        env:
+          TOKEN: ${{ secrets.MAINTENANCE_RUN_TOKEN }}
+        run: |
+          node --input-type=module <<'NODE'
+          if (!process.env.TOKEN) throw new Error("Maintenance token missing");
+          const response=await fetch("https://tamusni.science/api/pro/mail-retry",{
+            method:"POST",headers:{Authorization:"Bearer "+process.env.TOKEN},signal:AbortSignal.timeout(60000)
+          });
+          if (!response.ok) throw new Error("Pro processing failed: "+response.status);
+          const result=await response.json();
+          if(result.failed||result.watches?.failed) throw new Error("Pro processing has pending failures");
+          NODE
   technical:
     needs: probe
     if: github.event_name == 'schedule' && needs.probe.outputs.technical == 'true'
