@@ -50,7 +50,14 @@ export async function onRequest(context){
       const locale=match[1];const rest=match[2]||'';
       const path=rest&&!rest.endsWith('/')?`${rest}/`:rest;
       if(rest&&!rest.endsWith('/')&&!rest.includes('.'))return Response.redirect(new URL(`/${locale}/${path}${requestUrl.search}`,requestUrl.origin),308);
-      const rendered=await publicResponse(context,locale,path);
+      let rendered;
+      try {rendered=await cachedPublicPage(context,locale,path,()=>publicResponse(context,locale,path));}
+      catch(error) {
+        if(!String(error?.message||error).includes('D1_'))throw error;
+        const message={fr:'Service temporairement indisponible. Réessayez dans quelques instants.',en:'Service temporarily unavailable. Please try again shortly.',ar:'الخدمة غير متاحة مؤقتًا. يرجى المحاولة مرة أخرى قريبًا.',es:'Servicio temporalmente no disponible. Inténtalo de nuevo en unos instantes.',pt:'Serviço temporariamente indisponível. Tente novamente em breve.'}[locale];
+        return new Response('TAMUSNI — '+message,{
+          status:503,headers:{'Content-Type':'text/plain; charset=utf-8','Cache-Control':'no-store','Retry-After':'60'}});
+      }
       if(rendered)return rendered;
     }
     const legacy=pathname.match(/^\/(intelligence-artificielle|innovation|robotique|cybersecurite|espace|articles\/[^/]+|a-propos|contact|methodologie-editoriale|politique-ia|politique-corrections|mentions-legales|confidentialite|cookies|conditions-utilisation|mon-espace|business(?:\/espace)?)\/?$/);
@@ -74,3 +81,4 @@ export async function onRequest(context){
   headers.set('Strict-Transport-Security','max-age=31536000');
   return new Response(response.body,{status:response.status,statusText:response.statusText,headers});
 }
+import { cachedPublicPage } from "./_lib/public-page-cache.js";

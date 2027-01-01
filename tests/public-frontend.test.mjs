@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { publicPageCacheEligible, cachedPublicPage } from '../functions/_lib/public-page-cache.js';
 import assert from 'node:assert/strict';
 import { publicResponse, roleResponse } from '../functions/_lib/public-frontend.js';
 import { emailLayout } from '../functions/_lib/email.js';
@@ -6,6 +7,22 @@ import { onRequestGet as publicContent } from '../functions/api/content.js';
 import { onRequest as middleware } from '../functions/_middleware.js';
 import { adsEnabled, adsenseClient, adsensePublisher } from '../functions/_lib/ads-config.js';
 import { onRequestGet as adsTxt } from '../functions/ads.txt.js';
+
+test('shared editorial cache excludes sessions, queries and protected pages',async()=>{
+  const request=new Request('https://tamusni.science/fr/');
+  assert.equal(publicPageCacheEligible(request,'fr',''),true);
+  for(const r of [new Request(request.url,{headers:{cookie:'session=x'}}),new Request(request.url,{headers:{authorization:'Bearer x'}}),new Request(request.url+'?q=x'),new Request(request.url,{method:'POST'})])
+    assert.equal(publicPageCacheEligible(r,'fr',''),false);
+  assert.equal(publicPageCacheEligible(request,'fr','mon-espace/'),false);
+  let stored,rendered=0;const pending=[];
+  const cache={match:async()=>stored?.clone(),put:async(_key,response)=>{stored=response;}};
+  const context={request,waitUntil:p=>pending.push(p)};
+  const render=async()=>{rendered++;return new Response('<p>Public</p>',{headers:{'Content-Type':'text/html','Cache-Control':'private, no-store'}});};
+  await cachedPublicPage(context,'fr','',render,cache);await Promise.all(pending);
+  const hit=await cachedPublicPage(context,'fr','',render,cache);
+  assert.equal(await hit.text(),'<p>Public</p>');assert.equal(rendered,1);
+  assert.equal(hit.headers.get('cache-control'),'private, no-store');
+});
 
 test('transactional emails use the new brand palette', () => {
   const html=emailLayout('Confirmer mon adresse','<p>Essai</p>');
