@@ -97,12 +97,14 @@ async function storeTranslation(env,locale,item,body=''){
 }
 
 export async function localizeRows(context,locale,rows){
-  if(locale==='fr')return rows;
   const unique=new Map(rows.filter(item=>!item.localized_title).map(item=>[item.id,item]));
-  const missing=[...unique.values()];
+  const missing=[...unique.values()].filter(item=>(item.source_language||'fr')!==locale);
   for(let start=0;start<missing.length;start+=8){
     try{
-      const translated=await translateBatch(context.env,locale,missing.slice(start,start+8));
+      const batch=missing.slice(start,start+8);
+      const translated=(await Promise.all([...new Set(batch.map(item=>item.source_language||'fr'))].map(source=>
+        translateBatch(context.env,locale,batch.filter(item=>(item.source_language||'fr')===source),source)
+      ))).flat();
       for(const item of translated){
         await storeTranslation(context.env,locale,item);
         for(const row of rows)if(row.id===item.id){row.localized_title=item.title;row.localized_excerpt=item.excerpt;}
@@ -113,7 +115,7 @@ export async function localizeRows(context,locale,rows){
 }
 
 export async function localizeArticle(context,locale,item,translation){
-  if(locale===item.source_language||locale==='fr')return translation||item;
+  if(locale===(item.source_language||'fr'))return item;
   // A public request must never turn an incomplete machine translation into
   // an indexed page. Translation jobs publish only after their own checks.
   if(!translation){await enqueueTranslation(context.env,item,locale,'TRANSLATION_MISSING');return null;}

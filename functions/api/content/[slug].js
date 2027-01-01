@@ -9,7 +9,8 @@ export async function onRequestGet(context) {
   const item = await context.env.DB.prepare("SELECT id,slug,type,title,excerpt,body,summary,category,author_name,cover_url,media_url,transcript,subtitles_url,fact_check_status,sponsored,sponsor_name,published_at,updated_at,source_language FROM content_items WHERE slug=? AND status='published' AND published_at<=?").bind(slug, new Date().toISOString()).first();
   if (!item) return json({ error: "Contenu introuvable." }, 404);
   const [translation, sources, tags, timeline, reactions, comments, related, media] = await Promise.all([
-    context.env.DB.prepare(`SELECT ${translationFields} FROM ${translationTable} WHERE content_id=? AND locale=?`).bind(item.id, locale).first(),
+    locale === (item.source_language || 'fr') ? Promise.resolve(null) :
+      context.env.DB.prepare(`SELECT ${translationFields} FROM ${translationTable} WHERE content_id=? AND locale=? AND EXISTS(SELECT 1 FROM content_translation_status s WHERE s.content_id=${translationTable}.content_id AND s.locale=${translationTable}.locale AND s.status='ready')`).bind(item.id, locale).first(),
     context.env.DB.prepare("SELECT label,url,publisher,published_at FROM content_sources WHERE content_id=? ORDER BY created_at").bind(item.id).all(),
     context.env.DB.prepare("SELECT t.slug,t.name FROM tags t JOIN content_tags ct ON ct.tag_id=t.id WHERE ct.content_id=? ORDER BY t.name").bind(item.id).all(),
     context.env.DB.prepare("SELECT event_date,title,description FROM content_timeline_events WHERE content_id=? ORDER BY position,event_date").bind(item.id).all(),
