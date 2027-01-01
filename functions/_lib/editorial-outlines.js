@@ -17,6 +17,8 @@ const outlines = { 'histoire-anthropic-creation-evolution-claude': anthropic };
 
 export const applyEditorialOutline = (slug, body) => {
   let structured = String(body || '');
+  // A stored editorial structure takes precedence over the historical overlay.
+  if (/^#{1,3}\s+/m.test(structured)) return structured;
   for (const [heading, anchor] of outlines[slug] || []) {
     const position = structured.indexOf(anchor);
     if (position > 0 && !structured.slice(Math.max(0, position - 12), position).includes(`## ${heading}`)) {
