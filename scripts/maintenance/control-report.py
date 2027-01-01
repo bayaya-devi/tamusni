@@ -16,9 +16,12 @@ line("TAMUSNI — Contrôle "+data["kind"],"Title")
 line("Échéance UTC : "+data["scheduledAt"])
 line("Rapport généré UTC : "+data["generatedAt"])
 line("Résultat : "+data["outcome"],"Heading2")
+line("Commit contrôlé : "+str(data.get("commit","inconnu")))
 if data["kind"]=="editorial":
     for key,label in [("versionsSeen","Versions recensées"),("versionsChecked","Versions contrôlées"),("unchanged","Versions inchangées")]:
         line(label+" : "+str(data.get(key,0)))
+    for locale,count in data.get("byLocale",{}).items():
+        line(locale+" : "+str(count))
 else:
     for check in data.get("checks",[]):
         line(str(check["name"])+" : "+("OK" if check["ok"] else "erreur"))

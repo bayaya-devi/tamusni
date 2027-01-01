@@ -129,6 +129,8 @@ for(let n=0;n<20;n++) {
   }
   try {
     const result=kind==="technical"?await technical(job):await editorial(job);
+    result.commit=spawnSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).stdout?.trim()||"inconnu";
+    result.nextLocal=kind==="technical"?"Chaque jour à 03 h":"Chaque dimanche à 04 h";
     await api("finish",{id:job.id,token:job.token,result});
     console.log("Control recorded",job.id,result.outcome);
   } catch(error) {

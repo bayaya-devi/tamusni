@@ -106,7 +106,7 @@ export async function onRequestPost({request,env}) {
       const content="Contrôle "+job.kind+" du "+job.local_date+" : "+String(result.outcome||"intervention requise");
       // A provider timeout is ambiguous. Keep it for manual reconciliation instead of duplicating mail.
       try {
-        await sendEmail(env,{to:env.MAINTENANCE_REPORT_TO||"aetbconseil@gmail.com",subject,
+        await sendEmail(env,{to:"aetbconseil@gmail.com",subject,
           text:content,html:emailLayout("Rapport de maintenance","<p>"+escapeHtml(content)+"</p>"),
           attachments:[{name:"TAMUSNI_"+job.kind+"_"+job.local_date+".pdf",content:pdf}]});
       } catch (error) {
