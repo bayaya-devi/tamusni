@@ -51,11 +51,20 @@ export async function onRequestPost(context) {
     }
     if(action==="verify"||action==="reset"||action==="change-confirm") {
       const purpose=action==="change-confirm"?"change":action;
-      if(action==="reset"&&!passwordOk(b.password))return invalid();
+      if((action==="reset"||action==="verify")&&!passwordOk(b.password))return invalid();
+      if(action==="verify"){
+        if(!/^[a-f0-9]{64}$/.test(String(b.token||"")))return invalid();
+        const pending=await env.DB.prepare("SELECT 1 FROM pro_challenges WHERE token_hash=? AND purpose='verify' AND used_at IS NULL AND expires_at>?")
+          .bind(await hashToken(b.token),new Date().toISOString()).first();
+        if(!pending)return invalid();
+      }
+      // The mailbox owner chooses the final password. A registration made by
+      // somebody else must not retain that person's password after verification.
+      const verifiedPassword=action==="verify"?await hashPassword(b.password):null;
       const challenge=await proConsume(env.DB,b.token,purpose);
       if(!challenge)return invalid();
       const now=new Date().toISOString();
-      if(action==="verify")await env.DB.prepare("UPDATE pro_accounts SET verified_at=COALESCE(verified_at,?),updated_at=? WHERE id=?").bind(now,now,challenge.account_id).run();
+      if(action==="verify")await env.DB.prepare("UPDATE pro_accounts SET verified_at=?,password_hash=?,session_version=session_version+1,updated_at=? WHERE id=? AND verified_at IS NULL").bind(now,verifiedPassword,now,challenge.account_id).run();
       else if(action==="reset")await env.DB.batch([
         env.DB.prepare("UPDATE pro_accounts SET password_hash=?,session_version=session_version+1,updated_at=? WHERE id=?").bind(await hashPassword(b.password),now,challenge.account_id),
         env.DB.prepare("DELETE FROM pro_sessions WHERE account_id=?").bind(challenge.account_id)]);

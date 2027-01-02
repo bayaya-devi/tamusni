@@ -1,4 +1,5 @@
 import { watchCriteria, runProWatches } from "../functions/_lib/pro-watch.js";
+import { intelligenceFeeds, parseIntelligenceFeed, selectIntelligenceSignals, fetchIntelligenceSignals } from "../functions/_lib/pro-intelligence-sources.js";
 import { onRequestPost as authPost } from "../functions/api/pro/auth/[action].js";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -7,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { proCreateSession, proSession, proChallenge, proConsume, proCanManage, proAdFree, proCookie } from "../functions/_lib/pro-auth.js";
 import { paypalConfig, paypalMinor, validateOrderUnit, validateCapture, recordProPayment, createSandboxPlan, refundPaymentId } from "../functions/_lib/pro-paypal.js";
 import { onRequestPost as webhook } from "../functions/api/pro/paypal-webhook.js";
-import { onRequestGet as proGet } from "../functions/api/pro/[action].js";
+import { onRequestGet as proGet, onRequestPost as proPost } from "../functions/api/pro/[action].js";
 import { proReceiptPdf } from "../functions/_lib/pro-receipt.js";
 
 test("Sandbox plans use separate idempotency keys and refuse live credentials",async()=>{
@@ -42,6 +43,7 @@ function database() {
  sqlite.exec("PRAGMA foreign_keys=ON");
  sqlite.exec("CREATE TABLE security_rate_limits(bucket_hash TEXT PRIMARY KEY,action TEXT,attempts INTEGER,window_started_at TEXT,blocked_until TEXT,updated_at TEXT)");
  sqlite.exec(readFileSync(new URL("../migrations/0053_tamusni_pro.sql",import.meta.url),"utf8"));
+ sqlite.exec(readFileSync(new URL("../migrations/0055_pro_quote_terms.sql",import.meta.url),"utf8"));
  const prepare=sql=>{
   const statement=sqlite.prepare(sql);
   const bind=(...args)=>({
@@ -88,6 +90,21 @@ test("organization management requires membership and MFA",async()=>{
  assert.equal(await proCanManage(c,{id:"b",mfa:0},"org"),false);
  assert.equal(await proCanManage(c,{id:"b",mfa:1},"org"),true);
 });
+
+test("quotes require explicit seats, duration and unchanged terms before acceptance",async()=>{
+ const db=database();seed(db);db.sqlite.exec("INSERT INTO pro_admins VALUES('a')");
+ db.sqlite.prepare("INSERT INTO pro_requests(id,account_id,organization_id,service,brief,created_at,updated_at) VALUES('q','b','org','campus','test',?,?)").run(stamp,stamp);
+ const call=async(account,action,body)=>{
+  const cookie=await proCreateSession(db,{id:account,session_version:1},true);
+  return proPost({env:{DB:db,PRO_LIVE_APPROVED:"true"},params:{action},request:new Request("https://tamusni.science/api/pro/"+action,
+   {method:"POST",headers:{Origin:"https://tamusni.science",Cookie:cookie.split(";")[0],"Content-Type":"application/json"},body:JSON.stringify(body)})});
+ };
+ assert.equal((await call("a","admin-quote",{id:"q",amountMinor:1000})).status,400);
+ assert.equal((await call("a","admin-quote",{id:"q",amountMinor:1000,seats:20,durationDays:90})).status,200);
+ assert.equal((await call("b","accept-quote",{id:"q",amountMinor:999,seats:20,durationDays:90})).status,409);
+ assert.equal((await call("b","accept-quote",{id:"q",amountMinor:1000,seats:20,durationDays:90})).status,200);
+ assert.deepEqual({...db.sqlite.prepare("SELECT seats,duration_days FROM pro_products WHERE quote_id='q'").get()},{seats:20,duration_days:90});
+});
 test("PayPal validates currency, merchant, amounts and live gate",()=>{
  assert.equal(paypalMinor("12.34"),1234);assert.equal(paypalMinor("1.234"),null);
  assert.throws(()=>paypalConfig({},"live"));
@@ -128,6 +145,40 @@ test("watch criteria are bounded and an empty queue is safe",async()=>{
  assert.deepEqual(watchCriteria({terms:[" AI ","AI"],languages:["fr","invalid"],frequency:"bad"}),{terms:["AI"],languages:["fr"],frequency:"weekly"});
  assert.deepEqual(await runProWatches({DB:db}),{completed:0,failed:0});
 });
+
+test("external intelligence accepts only reviewed HTTPS sources and filters language and period",async()=>{
+ const feed=intelligenceFeeds[0];
+ const item=(url,date="Wed, 30 Dec 2026 12:00:00 GMT")=>`<item><title><![CDATA[AI &amp; standards]]></title><link>${url}</link><pubDate>${date}</pubDate><description>Research</description></item>`;
+ const xml="<rss><channel>"+item("https://www.nist.gov/example")+item("https://evil.example/")+item("http://www.nist.gov/example")+"</channel></rss>";
+ const rows=parseIntelligenceFeed(xml,feed);
+ assert.equal(rows.length,1);assert.equal(rows[0].title,"AI & standards");
+ assert.equal(selectIntelligenceSignals(rows,{languages:["en"],terms:["AI"]},"2026-12-29","2026-12-31").length,1);
+ assert.equal(selectIntelligenceSignals(rows,{languages:["fr"],terms:["AI"]},"2026-12-29","2026-12-31").length,0);
+ assert.equal(parseIntelligenceFeed("<!DOCTYPE rss>"+xml,feed).length,0);
+ const failed=await fetchIntelligenceSignals(async()=>new Response("unavailable",{status:503}));
+ assert.equal(failed.available,0);assert.deepEqual(failed.languages,[]);
+});
+
+test("external watch keeps an unavailable period due and retries without duplicating reports",async()=>{
+ const db=database();seed(db);
+ await recordProPayment(db,{id:"o",amount_minor:1000,currency:"EUR"},{id:"cap",amount:1000,eventId:"ev",eventType:"capture",endsAt:new Date(Date.now()+86400000).toISOString()});
+ db.sqlite.exec("UPDATE pro_orders SET organization_id='org'; UPDATE pro_entitlements SET organization_id='org',service='intelligence';");
+ const due=new Date(Date.now()-1000).toISOString();
+ db.sqlite.prepare("INSERT INTO pro_watch_configs(id,organization_id,criteria_json,frequency,next_at,status) VALUES(?,?,?,?,?,'active')")
+  .run("watch","org",JSON.stringify({terms:["AI"],languages:["en"],frequency:"daily"}),"daily",due);
+ const previous=globalThis.fetch;
+ try {
+  globalThis.fetch=async()=>new Response("",{status:503});
+  assert.deepEqual(await runProWatches({DB:db}),{completed:0,failed:1});
+  assert.equal(db.sqlite.prepare("SELECT next_at FROM pro_watch_configs").get().next_at,due);
+  db.sqlite.exec("UPDATE pro_watch_configs SET lease_until=NULL");
+  globalThis.fetch=async()=>new Response("<rss><channel><item><title>AI research</title><link>https://www.nist.gov/test</link><pubDate>"+new Date(Date.parse(due)-3600000).toUTCString()+"</pubDate><description>AI</description></item></channel></rss>");
+  // Only NIST feeds accept this host, so test an English-only watch.
+  assert.deepEqual(await runProWatches({DB:db}),{completed:1,failed:0});
+  assert.deepEqual(await runProWatches({DB:db}),{completed:0,failed:0});
+  assert.equal(db.sqlite.prepare("SELECT count(*) n FROM pro_reports").get().n,1);
+ } finally {globalThis.fetch=previous;}
+});
 test("Pro registration requires email confirmation and reset tokens are single use",async()=>{
  const db=database(),env={DB:db,SESSION_SECRET:"test-only-secret-at-least-32-characters",BREVO_API_KEY:"test-only",TURNSTILE_REQUIRED:"false"};
  const previous=globalThis.fetch,mail=[];
@@ -139,8 +190,9 @@ test("Pro registration requires email confirmation and reset tokens are single u
   assert.equal(mail.length,1);
   assert.equal((await call("login",credentials)).status,401);
   const token=mail[0].textContent.match(/token=([a-f0-9]{64})/)[1];
-  assert.equal((await call("verify",{token})).status,200);
   assert.equal((await call("verify",{token})).status,400);
+  assert.equal((await call("verify",{token,password:credentials.password})).status,200);
+  assert.equal((await call("verify",{token,password:credentials.password})).status,400);
   const login=await call("login",credentials);assert.equal(login.status,200);assert.match(login.headers.get("Set-Cookie"),/__Host-tamusni_pro=/);
   assert.equal((await call("forgot",credentials)).status,202);
   const reset=mail[1].textContent.match(/token=([a-f0-9]{64})/)[1];

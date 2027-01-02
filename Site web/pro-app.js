@@ -48,11 +48,11 @@
    if(purpose==="invite")await api("accept-invite",{token:secret});
    else if(purpose==="reset")await auth("reset",{token:secret,password:d.password});
    else if(purpose==="change")await auth("change-confirm",{token:secret});
-   else if(purpose==="verify")await auth("verify",{token:secret});
+   else if(purpose==="verify")await auth("verify",{token:secret,password:d.password});
    else throw new Error();
    await initialize();message(t[25]);
   });
-  if(purpose==="reset"){const p=field(f,t[6],"password","password");p.autocomplete="new-password";}
+  if(purpose==="reset"||purpose==="verify"){const p=field(f,t[6],"password","password");p.autocomplete="new-password";}
   if(purpose==="invite"&&!account){authPage("login");message(t[48]);sessionStorage.setItem("pro-invite",secret);return;}
   submit(f,t[25]);ui.append(f);
  }
@@ -65,6 +65,7 @@
  };
  const local=v=>terms[locale][v]||v;
  const serviceNames={premium:"TAMUSNI Premium",business:"TAMUSNI Business",campus:"TAMUSNI Campus",intelligence:"TAMUSNI Intelligence",advertising:{fr:"Publicité directe",en:"Direct advertising",ar:"الإعلانات المباشرة",es:"Publicidad directa",pt:"Publicidade direta"}[locale],sponsored:{fr:"Article sponsorisé",en:"Sponsored article",ar:"مقال برعاية",es:"Artículo patrocinado",pt:"Artigo patrocinado"}[locale]};
+ const quoteLabels={fr:["Montant en centimes EUR","Licences","Durée en jours"],en:["Amount in EUR cents","Licences","Duration in days"],ar:["المبلغ بالسنت الأوروبي","التراخيص","المدة بالأيام"],es:["Importe en céntimos EUR","Licencias","Duración en días"],pt:["Valor em cêntimos EUR","Licenças","Duração em dias"]}[locale];
  async function loadCatalog(){
   const data=await api("catalog");catalog.replaceChildren();
   for(const p of data.products){const card=node("div");card.className="pro-item";card.append(node("h3",p.label),node("p",serviceNames[p.service]+" · "+new Intl.NumberFormat(locale,{style:"currency",currency:p.currency}).format(p.amount_minor/100)),button(t[49],async()=>{
@@ -132,8 +133,16 @@
     const info=await api("reports?organizationId="+encodeURIComponent(o.id));
     const block=node("div");row.append(block);
     for(const r of info.reports){const data=JSON.parse(r.body),details=node("details");details.append(node("summary",new Intl.DateTimeFormat(locale).format(new Date(r.created_at))));
-     for(const item of data.matches){const link=node("a",item.title);link.href="/"+item.language+"/articles/"+encodeURIComponent(item.slug)+"/";const p=node("p");p.append(link);if(/^https:\/\//i.test(item.source)){const source=node("a",item.publisher||"Source");source.href=item.source;source.rel="noopener noreferrer";p.append(document.createTextNode(" · "),source);}details.append(p);}
-     details.append(button(({fr:"Imprimer / PDF",en:"Print / PDF",ar:"طباعة / PDF",es:"Imprimir / PDF",pt:"Imprimir / PDF"})[locale],()=>window.print()));block.append(details);}
+     for(const item of data.matches){const p=node("p");if(/^https:\/\//i.test(item.source)){const source=node("a",item.title);source.href=item.source;source.rel="noopener noreferrer";p.append(source,document.createTextNode(" · "+item.publisher+" · "+item.date.slice(0,10)));}details.append(p);}
+     if(!data.matches.length)details.append(node("p",({fr:"Aucun signal correspondant dans les flux disponibles.",en:"No matching signals in available feeds.",ar:"لا توجد نتائج مطابقة في المصادر المتاحة.",es:"No hay resultados coincidentes en las fuentes disponibles.",pt:"Sem resultados nas fontes disponíveis."})[locale]));
+     details.append(button(({fr:"Imprimer / enregistrer en PDF",en:"Print / save as PDF",ar:"طباعة / حفظ PDF",es:"Imprimir / guardar PDF",pt:"Imprimir / guardar PDF"})[locale],()=>{
+      const w=window.open("","_blank");if(!w)return;
+      w.opener=null;w.document.title="TAMUSNI Intelligence";w.document.documentElement.lang=locale;w.document.documentElement.dir=locale==="ar"?"rtl":"ltr";
+      const h=w.document.createElement("h1");h.textContent="TAMUSNI Intelligence";w.document.body.append(h);
+      const period=w.document.createElement("p");period.textContent=data.from+" — "+data.to;w.document.body.append(period);
+      for(const item of data.matches){const p=w.document.createElement("p");p.textContent=item.title+" · "+item.publisher+" · "+item.date.slice(0,10)+" · "+item.source;w.document.body.append(p);}
+      const note=w.document.createElement("p");note.textContent=({fr:"Couverture limitée aux flux disponibles.",en:"Coverage limited to available feeds.",ar:"التغطية محدودة بالمصادر المتاحة.",es:"Cobertura limitada a las fuentes disponibles.",pt:"Cobertura limitada às fontes disponíveis."})[locale];w.document.body.append(note);w.focus();w.print();
+     }));block.append(details);}
     const wf=form("TAMUSNI Intelligence",async d=>{await api("watch",{organizationId:o.id,criteria:{terms:d.terms.split(","),languages:d.languages.split(","),frequency:d.frequency},notifyEmail:d.notifyEmail==="on"});message(t[27]);wf.reset();});
     field(wf,({fr:"Mots-clés séparés par des virgules",en:"Comma-separated keywords",ar:"كلمات مفتاحية مفصولة بفواصل",es:"Palabras clave separadas por comas",pt:"Palavras-chave separadas por vírgulas"})[locale],"terms");
     field(wf,"FR, AR, EN, ES, PT","languages");field(wf,({fr:"Fréquence",en:"Frequency",ar:"التكرار",es:"Frecuencia",pt:"Frequência"})[locale],"frequency","text",[["daily","24 h"],["weekly","7 d"],["monthly","30 d"]]);
@@ -146,12 +155,28 @@
   const rights=section(t[46]);for(const x of data.entitlements)rights.append(node("p",(serviceNames[x.service]||x.service)+" · "+local(x.status)+" · "+(x.ends_at?new Intl.DateTimeFormat(locale).format(new Date(x.ends_at)):"")));
   const resourceSection=section(t[31]);
   resourceSection.append(button(t[31],async()=>{const d=await api("resources?locale="+locale);
-   for(const r of d.resources){const details=node("details");details.append(node("summary",r.title),node("p",r.body));resourceSection.append(details);}
+   for(const r of d.resources){const details=node("details");details.append(node("summary",r.title));
+    if(r.kind==="quiz"){
+     let q;try{q=JSON.parse(r.body);}catch{}
+     if(q&&Array.isArray(q.options)&&Number.isInteger(q.answer)&&q.answer>=0&&q.answer<q.options.length){
+      details.append(node("p",q.question));const feedback=node("p");feedback.setAttribute("role","status");
+      for(const [i,option] of q.options.entries())details.append(button(option,()=>{feedback.textContent=(i===q.answer?"✓ ":"× ")+q.explanation;}));
+      details.append(feedback);if(/^https:\/\//i.test(q.source||"")){const source=node("a","Source");source.href=q.source;source.rel="noopener noreferrer";details.append(source);}
+     }else details.append(node("p",r.body));
+    }else for(const paragraph of r.body.split(/\n\s*\n/)){
+     const match=paragraph.match(/^(Source\s*:\s*)(https:\/\/[^\s]+)$/i);
+     if(match){const p=node("p"),a=node("a",match[2]);a.href=match[2];a.rel="noopener noreferrer";p.append(document.createTextNode(match[1]),a);details.append(p);}
+     else details.append(node("p",paragraph));
+    }
+    resourceSection.append(details);}
    if(!d.resources.length)resourceSection.append(node("p",t[47]));
   }));
   const requests=section(t[45]);for(const x of data.requests){
    const row=node("div");row.append(node("p",(serviceNames[x.service]||x.service)+" · "+local(x.status)));
-   if(x.status==="quoted")row.append(button(t[25],async()=>{await api("accept-quote",{id:x.id});await dashboard();}));
+   if(x.status==="quoted"&&x.quote_seats&&x.quote_duration_days){
+    row.append(node("p",new Intl.NumberFormat(locale,{style:"currency",currency:x.currency}).format(x.quote_minor/100)+" · "+x.quote_seats+" "+quoteLabels[1]+" · "+x.quote_duration_days+" "+quoteLabels[2]));
+    row.append(button(t[25],async()=>{await api("accept-quote",{id:x.id,amountMinor:x.quote_minor,seats:x.quote_seats,durationDays:x.quote_duration_days});await dashboard();}));
+   }
    if(x.status==="accepted"&&x.product_id)row.append(button(t[49],async()=>{
      const r=await api("checkout",{productId:x.product_id,organizationId:x.organization_id||"",nonce:crypto.randomUUID()});location.assign(r.approvalUrl);
    }));requests.append(row);
@@ -165,7 +190,7 @@
    a.append(button(refundLabel+" · "+order.environment+" · "+tx.provider_id+" · "+(tx.gross_minor/100).toFixed(2)+" EUR",async()=>{
     if(confirm(refundLabel+" · "+order.environment+" · "+(tx.gross_minor/100).toFixed(2)+" EUR ?")){await api("admin-refund",{id:tx.id});message(t[27]);await dashboard();}
    }));}
-  for(const r of d.requests){a.append(node("p",r.id+" · "+r.status));if(r.status==="submitted"){const f=form(t[18],async v=>{await api("admin-quote",{id:r.id,amountMinor:Number(v.amount)});message(t[27]);});field(f,"EUR × 100","amount","number");submit(f);a.append(f);}}for(const c of d.campaigns){
+  for(const r of d.requests){a.append(node("p",r.id+" · "+r.status));if(["submitted","quoted"].includes(r.status)){const f=form(t[18],async v=>{await api("admin-quote",{id:r.id,amountMinor:Number(v.amount),seats:Number(v.seats),durationDays:Number(v.days)});message(t[27]);});field(f,quoteLabels[0],"amount","number");field(f,quoteLabels[1],"seats","number");field(f,quoteLabels[2],"days","number");submit(f);a.append(f);}}for(const c of d.campaigns){
    const f=form(c.title+" · "+local(c.status),async v=>{await api("admin-campaign",{id:c.id,status:v.status});message(t[27]);});
    f.append(node("p",c.description));field(f,t[8],"status","text",[["approved",t[25]],["suspended",t[35]],["rejected",t[26]]]);submit(f);a.append(f);
   }

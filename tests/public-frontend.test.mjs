@@ -81,7 +81,7 @@ test('popular cards expose format, summary, date and localized unique views', as
   assert.match(cards[0],/<p>Un résumé sourcé\.<\/p>/);
   assert.match(cards[0],/<time datetime="2026-10-06/);
   assert.ok(cards[0].includes(new Intl.NumberFormat('ar').format(10)));
-  assert.ok(queries.some(sql=>sql.includes('COUNT(DISTINCT v.actor_key)')&&sql.includes('content_unique_views')));
+  assert.ok(queries.some(sql=>sql.includes('COUNT(*) FROM content_unique_views')&&sql.includes('v.content_id=c.id')));
   assert.ok(queries.some(sql=>sql.includes('ORDER BY views DESC')));
 });
 function context(path) {

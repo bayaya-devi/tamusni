@@ -26,6 +26,10 @@ Les liens de confirmation sont à usage unique. Les messages sont chiffrés dans
 
 Les justificatifs techniques sont des références de commande. Les factures fiscales nécessitent les informations légales et la validation des règles applicables. Les statistiques de campagne sont des observations provisoires, dédupliquées par empreinte horaire, sans valeur de facturation.
 
+La veille utilise les flux HTTPS institutionnels NIST, NASA Science et ONU Info. Les résultats conservent les liens, dates et langues des sources. Les flux ne garantissent pas une couverture historique exhaustive. En cas de source indisponible pour une langue demandée, le contrôle reste dû et est repris après une heure. Les rapports sont imprimables en PDF depuis le navigateur.
+
+Les ressources initiales françaises sont protégées par les droits Pro. Les migrations 0054 et 0055 ajoutent les ressources et les conditions de devis. Les devis affichent montant, nombre de licences et durée avant acceptation. Une modification du devis impose un nouveau contrôle de ses conditions.
+
 ## Limites avant commercialisation
 
-Valider le compte marchand et les conditions PayPal, créer et tester les plans et webhooks sandbox, puis valider séparément le mode réel. Vérifier les obligations fiscales, les conditions de vente, de remboursement, de confidentialité et de protection des données. Les contenus Premium/Campus doivent être fournis et validés par la rédaction. Les rapports Intelligence actuels sont limités aux sources déjà présentes dans TAMUSNI. La génération et l'envoi automatique de PDF, les factures fiscales, le traitement complet des remboursements et les rapprochements financiers doivent être validés avant toute mise en vente.
+Valider le compte marchand et les conditions PayPal, créer et tester les plans et webhooks sandbox, puis valider séparément le mode réel. Vérifier les obligations fiscales, les conditions de vente, de remboursement, de confidentialité et de protection des données. Les ressources initiales sont en français. Les rapports Intelligence reposent sur les flux institutionnels indiqués. L’envoi automatique de rapports PDF joints, les factures fiscales et les rapprochements financiers doivent être validés avant toute mise en vente. Voir TAMUSNI_PRO_LAUNCH_REVIEW.md.

@@ -69,7 +69,7 @@ export async function onRequestGet(c) {
       db.prepare("SELECT o.*,m.role FROM pro_organizations o JOIN pro_members m ON m.organization_id=o.id WHERE m.account_id=?").bind(s.id),
       db.prepare("SELECT o.id,o.organization_id,o.status,o.amount_minor,o.currency,o.environment,p.label,p.interval_unit,(SELECT t.provider_id FROM pro_transactions t WHERE t.order_id=o.id AND t.status='paid' ORDER BY t.created_at DESC LIMIT 1) AS receipt_payment FROM pro_orders o JOIN pro_products p ON p.id=o.product_id WHERE o.account_id=? ORDER BY o.created_at DESC LIMIT 100").bind(s.id),
       db.prepare("SELECT e.* FROM pro_entitlements e LEFT JOIN pro_seats t ON t.entitlement_id=e.id AND t.account_id=? AND t.revoked_at IS NULL WHERE (e.organization_id IS NULL AND e.account_id=?) OR t.account_id=?").bind(s.id,s.id,s.id),
-      db.prepare("SELECT id,organization_id,service,status,quote_minor,currency,created_at,(SELECT id FROM pro_products p WHERE p.quote_id=pro_requests.id) AS product_id FROM pro_requests WHERE account_id=? ORDER BY created_at DESC LIMIT 100").bind(s.id)
+      db.prepare("SELECT id,organization_id,service,status,quote_minor,quote_seats,quote_duration_days,currency,created_at,(SELECT id FROM pro_products p WHERE p.quote_id=pro_requests.id) AS product_id FROM pro_requests WHERE account_id=? ORDER BY created_at DESC LIMIT 100").bind(s.id)
     ]);
     return json({organizations:orgs.results,orders:orders.results,entitlements:rights.results,requests:requests.results});
   }
@@ -145,13 +145,16 @@ export async function onRequestPost(c) {
     }
     if(action==="accept-quote") {
       const q=await db.prepare("SELECT * FROM pro_requests WHERE id=? AND account_id=? AND status='quoted'").bind(String(b.id||""),s.id).first();
-      if(!q||!Number.isSafeInteger(q.quote_minor)||q.quote_minor<100)return fail("Devis indisponible.",404);
+      if(!q||!Number.isSafeInteger(q.quote_minor)||q.quote_minor<100||!Number.isSafeInteger(q.quote_seats)||q.quote_seats<1||
+        !Number.isSafeInteger(q.quote_duration_days)||q.quote_duration_days<1)return fail("Devis indisponible.",404);
       if(q.organization_id&&!await proCanManage(c,s,q.organization_id))return fail("Accès refusé.",403);
       if(c.env.PRO_LIVE_APPROVED!=="true")return fail("Vente réelle non approuvée.",403);
+      if(b.amountMinor!==q.quote_minor||b.seats!==q.quote_seats||b.durationDays!==q.quote_duration_days)return fail("Le devis a changé. Rechargez-le.",409);
       const productId=id();
-      await db.batch([
-        db.prepare("INSERT OR IGNORE INTO pro_products(id,service,label,amount_minor,currency,seats,duration_days,interval_unit,environment,quote_id,enabled,approved_at,created_at) SELECT ?,service,?,quote_minor,'EUR',1,30,'once','live',id,1,?,? FROM pro_requests WHERE id=? AND status='quoted'").bind(productId,"Devis "+q.id,stamp,stamp,q.id),
-        db.prepare("UPDATE pro_requests SET status='accepted',updated_at=? WHERE id=? AND status='quoted'").bind(stamp,q.id)]);
+      const accepted=await db.batch([
+        db.prepare("INSERT OR IGNORE INTO pro_products(id,service,label,amount_minor,currency,seats,duration_days,interval_unit,environment,quote_id,enabled,approved_at,created_at) SELECT ?,service,?,quote_minor,'EUR',quote_seats,quote_duration_days,'once','live',id,1,?,? FROM pro_requests WHERE id=? AND status='quoted' AND quote_minor=? AND quote_seats=? AND quote_duration_days=?").bind(productId,"Devis "+q.id,stamp,stamp,q.id,q.quote_minor,q.quote_seats,q.quote_duration_days),
+        db.prepare("UPDATE pro_requests SET status='accepted',updated_at=? WHERE id=? AND status='quoted' AND EXISTS(SELECT 1 FROM pro_products WHERE id=?)").bind(stamp,q.id,productId)]);
+      if(!accepted[1].meta?.changes)return fail("Le devis a changé. Rechargez-le.",409);
       await proAudit(db,s.id,action,q.id);return json({ok:true});
     }
     if(action==="organization") {
@@ -258,8 +261,10 @@ export async function onRequestPost(c) {
         if(!["verified","suspended","pending"].includes(b.status))return fail("Statut invalide.");
         await db.prepare("UPDATE pro_organizations SET verification=? WHERE id=?").bind(b.status,org).run();
       } else if(action==="admin-quote") {
-        if(!Number.isSafeInteger(b.amountMinor)||b.amountMinor<100)return fail("Montant invalide.");
-        await db.prepare("UPDATE pro_requests SET quote_minor=?,status='quoted',updated_at=? WHERE id=? AND status='submitted'").bind(b.amountMinor,stamp,String(b.id||"")).run();
+        if(!Number.isSafeInteger(b.amountMinor)||b.amountMinor<100||!Number.isSafeInteger(b.seats)||b.seats<1||b.seats>100000||
+          !Number.isSafeInteger(b.durationDays)||b.durationDays<1||b.durationDays>3650)return fail("Conditions du devis invalides.");
+        const result=await db.prepare("UPDATE pro_requests SET quote_minor=?,quote_seats=?,quote_duration_days=?,status='quoted',updated_at=? WHERE id=? AND status IN ('submitted','quoted')").bind(b.amountMinor,b.seats,b.durationDays,stamp,String(b.id||"")).run();
+        if(!result.meta?.changes)return fail("Demande indisponible.",409);
       } else {
         if(!services.includes(b.service)||!Number.isSafeInteger(b.amountMinor)||b.amountMinor<100||
           !Number.isSafeInteger(b.seats)||b.seats<1||!Number.isSafeInteger(b.durationDays)||b.durationDays<1||
