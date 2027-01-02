@@ -254,6 +254,16 @@ export function publicationQualityIssues(publication, format = "article") {
   if (!Array.isArray(publication.factSheet?.claims) || publication.factSheet.claims.length < minimumClaims) issues.push("insufficient_claims");
   if (publication.factSheet?.claims?.some(claim => typeof claim !== "object" || !plainText(claim.claim, 500) || !Array.isArray(claim.sourceIds) || !claim.sourceIds.length)) issues.push("uncited_claim");
   if (!Array.isArray(publication.sources) || publication.sources.length < 1) issues.push("missing_source");
+  // A homepage cannot substantiate an individual claim. Require a document URL.
+  for (const source of Array.isArray(publication.sources) ? publication.sources : []) {
+    try {
+      const url = new URL(source.url);
+      if (url.pathname === "/" && !url.search) issues.push("generic_source_url");
+    } catch { issues.push("invalid_source_url"); }
+  }
+  const claims = (Array.isArray(publication.factSheet?.claims) ? publication.factSheet.claims : []).map(claim =>
+    plainText(claim?.claim, 500).toLocaleLowerCase().replace(/\s+/g, " ").trim());
+  if (new Set(claims).size !== claims.length) issues.push("duplicate_claims");
   const minimumBody = ["brief", "flash"].includes(contentType) ? 350 : 1200;
   for (const locale of LOCALES) {
     const entry = publication.translations?.[locale];

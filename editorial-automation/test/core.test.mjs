@@ -39,6 +39,15 @@ test("blocks SEO/GEO publication metadata that cannot support a trustworthy publ
   assert.ok(seoGeoPublicationIssues(publication,"article").includes("invalid_source_url"));
 });
 
+test("rejects generic homepages and repeated claims as evidence", () => {
+  const publication={contentType:"brief",factSheet:{event:"A sufficiently described verified event",claims:[
+    {claim:"The same claim",sourceIds:["S1"]},{claim:"  The same claim  ",sourceIds:["S1"]}
+  ]},sources:[{id:"S1",label:"Publisher",url:"https://example.org/"}],translations:{}};
+  const issues=publicationQualityIssues(publication,"brief");
+  assert.ok(issues.includes("generic_source_url"));
+  assert.ok(issues.includes("duplicate_claims"));
+});
+
 test("keeps a durable 48-hour local-date cadence", () => {
   assert.equal(addLocalDays("2026-10-09", 2), "2026-10-11");
   assert.equal(addLocalDays("2026-12-31", 2), "2027-01-02");
