@@ -49,7 +49,7 @@ function database() {
  sqlite.exec("CREATE TABLE security_rate_limits(bucket_hash TEXT PRIMARY KEY,action TEXT,attempts INTEGER,window_started_at TEXT,blocked_until TEXT,updated_at TEXT)");
  sqlite.exec(readFileSync(new URL("../migrations/0053_tamusni_pro.sql",import.meta.url),"utf8"));
  sqlite.exec(readFileSync(new URL("../migrations/0055_pro_quote_terms.sql",import.meta.url),"utf8"));
- for(const file of ["0056_pro_mad_pricing.sql","0057_pro_price_snapshots.sql","0058_pro_quote_fx.sql","0059_pro_localized_resources.sql"])
+ for(const file of ["0056_pro_mad_pricing.sql","0057_pro_price_snapshots.sql","0058_pro_quote_fx.sql","0059_pro_localized_resources.sql","0060_pro_commercial_approval.sql"])
   sqlite.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
  const prepare=sql=>{
   const statement=sqlite.prepare(sql);
@@ -127,6 +127,23 @@ test("localized A4 documents paginate and private downloads enforce ownership",a
  const other=await proCreateSession(db,{id:"b",session_version:1},true);
  assert.equal((await documentGet({env:{DB:db},request:new Request("https://tamusni.science/api/pro/document?type=order&id=order-test",{headers:{Cookie:other.split(";")[0]}})})).status,404);
 });
+test("commercial approval is recorded without enabling live purchases",()=>{
+ const db=database();
+ assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM pro_price_reference WHERE approval='validated'").get().n,13);
+ assert.equal(db.sqlite.prepare("SELECT COUNT(*) n FROM pro_products WHERE enabled=1 AND environment='live'").get().n,0);
+});
+
+test("student eligibility requests are private and decisions require administrator MFA",async()=>{
+ const db=database();seed(db);
+ const cookie=await proCreateSession(db,{id:"a",session_version:1},true);
+ const call=(action,body)=>proPost({env:{DB:db},params:{action},request:new Request("https://tamusni.science/api/pro/"+action,{method:"POST",
+  headers:{Origin:"https://tamusni.science",Cookie:cookie.split(";")[0],"Content-Type":"application/json"},body:JSON.stringify(body)})});
+ assert.equal((await call("student-request",{})).status,200);
+ assert.equal((await call("admin-student",{accountId:"a",status:"verified",expiresAt:new Date(Date.now()+86400000).toISOString()})).status,403);
+ db.sqlite.exec("INSERT INTO pro_admins VALUES('b')");
+ assert.equal(db.sqlite.prepare("SELECT status FROM pro_student_eligibility WHERE account_id='a'").get().status,"requested");
+});
+
 function seed(db) {
  db.sqlite.exec(`INSERT INTO pro_accounts(id,email,name,password_hash,locale,profile_type,verified_at,created_at,updated_at) VALUES
  ('a','a@example.test','A','hash','fr','individual','${stamp}','${stamp}','${stamp}'),

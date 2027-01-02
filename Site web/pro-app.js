@@ -88,6 +88,11 @@
    if(pricing.currency!=="MAD")card.append(node("p",ref.display_minor===null?currencyLabels[4]:"≈ "+money(ref.display_minor,pricing.currency)+(ref.display_max_minor?" – "+money(ref.display_max_minor,pricing.currency):"")));
    const p=data.products.find(x=>x.reference_price_id===ref.id&&x.reference_mad_minor===ref.amount_mad_minor);
    if(ref.approval==="proposed")card.append(node("p",currencyLabels[2]));
+   if(!p&&!ref.quote_only)card.append(node("p",({fr:"Achat temporairement indisponible",en:"Purchase temporarily unavailable",ar:"الشراء غير متاح مؤقتًا",es:"Compra temporalmente no disponible",pt:"Compra temporariamente indisponível"})[locale]));
+   if(ref.id==="premium-student")card.append(button(({fr:"Demander la vérification étudiante",en:"Request student verification",ar:"طلب التحقق من صفة الطالب",es:"Solicitar verificación de estudiante",pt:"Pedir verificação de estudante"})[locale],async()=>{
+    if(!account){authPage("login");message(t[48]);return;}
+    await api("student-request",{});message(t[27]);
+   }));
    if(ref.quote_only)card.append(button(t[18],()=>{if(!account){authPage("login");message(t[48]);return;}return requestForm(ref.service);}));
    if(p&&!ref.quote_only){
     card.append(node("p",currencyLabels[3]+" "+money(p.amount_minor,p.currency)+" / "+currencyLabels[p.interval_unit==="month"?5:6]));
@@ -236,6 +241,16 @@
    submit(f);priceSection.append(f);
   }
   a.append(priceSection);
+  const studentRows=(await api("admin-students")).students;
+  for(const student of studentRows){
+   if(student.status!=="requested")continue;
+   const f=form(({fr:"Vérification étudiante",en:"Student verification",ar:"التحقق من صفة الطالب",es:"Verificación de estudiante",pt:"Verificação de estudante"})[locale]+" · "+student.email,async v=>{
+    await api("admin-student",{accountId:student.account_id,status:v.status,expiresAt:v.expiresAt});message(t[27]);f.remove();
+   });
+   field(f,t[8],"status","text",[["verified",local("verified")],["declined",({fr:"Refusée",en:"Declined",ar:"مرفوض",es:"Rechazada",pt:"Recusada"})[locale]]]);
+   field(f,({fr:"Fin de validité après contrôle",en:"Expiry after verification",ar:"انتهاء الصلاحية بعد التحقق",es:"Vencimiento tras verificar",pt:"Validade após verificação"})[locale],"expiresAt","datetime-local").required=false;
+   submit(f,t[14]);a.append(f);
+  }
   const product=form(t[16],async v=>{
    await api("admin-product",{...v,amountMinor:Number(v.amountMinor),seats:Number(v.seats),durationDays:Number(v.durationDays),approved:v.approved==="on"});
    message(t[27]);

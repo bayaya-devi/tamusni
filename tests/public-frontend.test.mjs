@@ -7,6 +7,24 @@ import { onRequestGet as publicContent } from '../functions/api/content.js';
 import { onRequest as middleware } from '../functions/_middleware.js';
 import { adsEnabled, adsenseClient, adsensePublisher } from '../functions/_lib/ads-config.js';
 import { onRequestGet as adsTxt } from '../functions/ads.txt.js';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+
+test('materialized engagement counts track unique views and reversible likes', () => {
+  const db=new DatabaseSync(':memory:');
+  db.exec(`PRAGMA foreign_keys=ON; CREATE TABLE content_items(id TEXT PRIMARY KEY);
+    CREATE TABLE content_unique_views(actor_key TEXT,content_id TEXT,PRIMARY KEY(actor_key,content_id));
+    CREATE TABLE content_likes(actor_key TEXT,content_id TEXT,PRIMARY KEY(actor_key,content_id));
+    INSERT INTO content_items VALUES('old'); INSERT INTO content_unique_views VALUES('a','old');`);
+  db.exec(readFileSync(new URL('../migrations/0061_content_engagement_totals.sql',import.meta.url),'utf8'));
+  db.exec(`INSERT INTO content_items VALUES('new'); INSERT INTO content_unique_views VALUES('a','new');
+    INSERT OR IGNORE INTO content_unique_views VALUES('a','new'); INSERT INTO content_likes VALUES('a','new');`);
+  assert.deepEqual({...db.prepare("SELECT views,likes FROM content_engagement_totals WHERE content_id='new'").get()},{views:1,likes:1});
+  db.exec("DELETE FROM content_likes WHERE content_id='new'; DELETE FROM content_unique_views WHERE content_id='new'");
+  assert.deepEqual({...db.prepare("SELECT views,likes FROM content_engagement_totals WHERE content_id='new'").get()},{views:0,likes:0});
+  assert.equal(db.prepare("SELECT views FROM content_engagement_totals WHERE content_id='old'").get().views,1);
+  db.close();
+});
 
 test('shared editorial cache excludes sessions, queries and protected pages',async()=>{
   const request=new Request('https://tamusni.science/fr/');
@@ -81,7 +99,7 @@ test('popular cards expose format, summary, date and localized unique views', as
   assert.match(cards[0],/<p>Un résumé sourcé\.<\/p>/);
   assert.match(cards[0],/<time datetime="2026-10-06/);
   assert.ok(cards[0].includes(new Intl.NumberFormat('ar').format(10)));
-  assert.ok(queries.some(sql=>sql.includes('COUNT(*) FROM content_unique_views')&&sql.includes('v.content_id=c.id')));
+  assert.ok(queries.some(sql=>sql.includes('COALESCE(et.views,0)')&&sql.includes('content_engagement_totals et ON et.content_id=c.id')));
   assert.ok(queries.some(sql=>sql.includes('ORDER BY views DESC')));
 });
 function context(path) {

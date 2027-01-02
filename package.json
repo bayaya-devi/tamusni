@@ -26,7 +26,15 @@
   },
   "overrides": {
     "sharp": "0.35.5",
-    "typescript-eslint": "8.74.0"
+    "typescript-eslint": "8.74.0",
+    "cross-spawn": "7.1.1",
+    "js-yaml@^4": "4.3.3",
+    "semver@^6": "6.3.2",
+    "semver@^7": "7.8.6",
+    "ws@^8": "8.23.4",
+    "glob@^14": "15.0.14",
+    "minimatch@^11": "11.0.25",
+    "terser@^5": "5.51.3"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",
@@ -39,6 +47,6 @@
     "eslint-config-next": "16.4.6",
     "tsx": "^4.20.0",
     "typescript": "^5.9.0",
-    "wrangler": "4.169.1"
+    "wrangler": "4.177.0"
   }
 }

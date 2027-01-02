@@ -24,6 +24,15 @@ export async function onRequestGet(c) {
     return json({products:live?products.results:[],live});
   }
   const s=await proSession(c);if(!s)return fail("Connexion Pro requise.",401);
+  if(action==="student-status") {
+    const own=await db.prepare("SELECT status,expires_at FROM pro_student_eligibility WHERE account_id=?").bind(s.id).first();
+    return json({eligibility:own||null});
+  }
+  if(action==="admin-students") {
+    if(!admin(s))return fail("Administration Pro avec MFA requise.",403);
+    const rows=await db.prepare("SELECT e.account_id,e.status,e.requested_at,e.expires_at,a.email FROM pro_student_eligibility e JOIN pro_accounts a ON a.id=e.account_id ORDER BY e.updated_at DESC LIMIT 200").all();
+    return json({students:rows.results});
+  }
   if(action==="receipt") {
     const payment=new URL(c.request.url).searchParams.get("payment")||"";
     if(!/^[A-Za-z0-9-]{5,80}$/.test(payment))return fail("Justificatif introuvable.",404);
@@ -96,6 +105,21 @@ export async function onRequestPost(c) {
   if(!s)return fail("Connexion Pro requise.",401);
   try {
     const b=await readBody(c.request), stamp=now(), org=String(b.organizationId||"");
+    if(action==="student-request") {
+      await db.prepare(`INSERT INTO pro_student_eligibility(account_id,status,requested_at,updated_at) VALUES(?,'requested',?,?)
+        ON CONFLICT(account_id) DO UPDATE SET status='requested',requested_at=excluded.requested_at,updated_at=excluded.updated_at,verified_by=NULL,expires_at=NULL
+        WHERE pro_student_eligibility.status='declined' OR (pro_student_eligibility.status='verified' AND pro_student_eligibility.expires_at<=?)`)
+        .bind(s.id,stamp,stamp,stamp).run();
+      await proAudit(db,s.id,action,s.id);return json({ok:true});
+    }
+    if(action==="admin-student") {
+      if(!admin(s))return fail("Administration Pro avec MFA requise.",403);
+      if(!["verified","declined"].includes(b.status)||b.status==="verified"&&(!Number.isFinite(Date.parse(b.expiresAt))||Date.parse(b.expiresAt)<=Date.now()||Date.parse(b.expiresAt)>Date.now()+366*86400000))return fail("Validité invalide.");
+      const result=await db.prepare("UPDATE pro_student_eligibility SET status=?,verified_by=?,expires_at=?,updated_at=? WHERE account_id=? AND status='requested'")
+       .bind(b.status,s.id,b.status==="verified"?new Date(b.expiresAt).toISOString():null,stamp,String(b.accountId||"")).run();
+      if(!result.meta?.changes)return fail("Demande introuvable.",404);
+      await proAudit(db,s.id,action,String(b.accountId));return json({ok:true});
+    }
     if(action==="campaign") {
       if(!await proCanManage(c,s,org))return fail("Accès refusé.",403);
       const order=await proCampaignEligible(db,String(b.orderId||""),org);
@@ -298,6 +322,7 @@ export async function onRequestPost(c) {
       if(!uuid(b.productId)||!uuid(b.nonce))return fail("Commande invalide.");
       const product=await db.prepare("SELECT * FROM pro_products WHERE id=? AND enabled=1 AND approved_at IS NOT NULL").bind(b.productId).first();
       if(!product||product.environment==="sandbox"&&!admin(s))return fail("Offre indisponible.",404);
+      if(product.reference_price_id==="premium-student"&&!await db.prepare("SELECT 1 FROM pro_student_eligibility WHERE account_id=? AND status='verified' AND expires_at>?").bind(s.id,stamp).first())return fail("Éligibilité étudiante à vérifier.",403);
       if(product.environment==="live"&&!product.quote_id) {
         const ref=await db.prepare("SELECT amount_mad_minor FROM pro_price_reference WHERE id=? AND approval='validated'").bind(product.reference_price_id||"").first();
         if(!ref||ref.amount_mad_minor!==product.reference_mad_minor)return fail("Tarif à actualiser.",409);

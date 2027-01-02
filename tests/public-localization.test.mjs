@@ -51,6 +51,7 @@ test('French listings use ready translations for non-French sources', async () =
       CREATE TABLE content_items(id,slug,type,editorial_format,title,excerpt,summary,category,author_name,cover_url,published_at,source_language,status);
       CREATE TABLE content_views(id,content_id);
       CREATE TABLE content_unique_views(actor_key,content_id);
+      CREATE TABLE content_engagement_totals(content_id PRIMARY KEY,views INTEGER,likes INTEGER);
       CREATE TABLE content_translations(content_id,locale,title,excerpt);
       CREATE TABLE content_translations_extra(content_id,locale,title,excerpt);
       CREATE TABLE content_translation_status(content_id,locale,status);

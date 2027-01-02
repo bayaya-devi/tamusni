@@ -1,0 +1,9 @@
+-- Link directly to the primary release and clarify the limits of the demonstration.
+UPDATE content_sources SET url='https://resilience.esa.int/archives/news/esa-neuralagent-accelerate-technology-development-for-dynamic-orbital-network-management-first-step-towards-future-resilient-ai-satellite-swarms'
+ WHERE content_id='editorial-esa-casas-2026' AND url='https://resilience.esa.int/news';
+UPDATE content_items SET body=body || char(10) || char(10) || '## Ce que les essais doivent mesurer' || char(10) || char(10) || 'Selon l’ESA, les essais prévus associeront logiciel et matériel et simuleront notamment des pannes de satellites, des communications dégradées et une perte de liaison avec le sol. Les critères portent sur la latence, l’utilisation des ressources et la continuité du service. Une démonstration en orbite reste une étape ultérieure envisagée.'
+ WHERE id='editorial-esa-casas-2026' AND source_language='fr' AND instr(body,'## Ce que les essais doivent mesurer')=0;
+UPDATE content_translations SET body=body || char(10) || char(10) || CASE locale
+ WHEN 'en' THEN '## What the tests will measure' || char(10) || char(10) || 'ESA says the planned tests will combine software and hardware and simulate satellite failures, degraded communications and interrupted ground links. The criteria include latency, resource use and service continuity. An in-orbit demonstration remains a possible later step.'
+ WHEN 'ar' THEN '## ما الذي ستقيسه الاختبارات؟' || char(10) || char(10) || 'توضح وكالة الفضاء الأوروبية أن الاختبارات المخططة ستجمع بين البرمجيات والأجهزة وتحاكي أعطال الأقمار الاصطناعية وتدهور الاتصالات وانقطاع الروابط الأرضية. وتشمل المعايير زمن الاستجابة واستخدام الموارد واستمرارية الخدمة. وتظل التجربة في المدار خطوة لاحقة محتملة.' END
+ WHERE content_id='editorial-esa-casas-2026' AND locale IN ('en','ar') AND instr(body,CASE locale WHEN 'en' THEN '## What the tests will measure' ELSE '## ما الذي ستقيسه الاختبارات؟' END)=0;
