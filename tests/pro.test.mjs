@@ -10,6 +10,11 @@ import { paypalConfig, paypalMinor, validateOrderUnit, validateCapture, recordPr
 import { onRequestPost as webhook } from "../functions/api/pro/paypal-webhook.js";
 import { onRequestGet as proGet, onRequestPost as proPost } from "../functions/api/pro/[action].js";
 import { proReceiptPdf } from "../functions/_lib/pro-receipt.js";
+import { convertMadMinor, rateScaled, validRateDate, suggestedCurrency, refreshProRates, proPrices, currencies } from "../functions/_lib/pro-fx.js";
+import { onRequestPost as pricingPost } from "../functions/api/pro/pricing.js";
+import { onRequestGet as documentGet } from "../functions/api/pro/document.js";
+import { proDocumentPdf } from "../functions/_lib/pro-document.js";
+import { PDFDocument } from "pdf-lib";
 
 test("Sandbox plans use separate idempotency keys and refuse live credentials",async()=>{
  const input={label:"Plan de test",amountMinor:1250,interval:"month",nonce:"12345678-1234-1234-1234-123456789abc"};
@@ -44,6 +49,8 @@ function database() {
  sqlite.exec("CREATE TABLE security_rate_limits(bucket_hash TEXT PRIMARY KEY,action TEXT,attempts INTEGER,window_started_at TEXT,blocked_until TEXT,updated_at TEXT)");
  sqlite.exec(readFileSync(new URL("../migrations/0053_tamusni_pro.sql",import.meta.url),"utf8"));
  sqlite.exec(readFileSync(new URL("../migrations/0055_pro_quote_terms.sql",import.meta.url),"utf8"));
+ for(const file of ["0056_pro_mad_pricing.sql","0057_pro_price_snapshots.sql","0058_pro_quote_fx.sql","0059_pro_localized_resources.sql"])
+  sqlite.exec(readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
  const prepare=sql=>{
   const statement=sqlite.prepare(sql);
   const bind=(...args)=>({
@@ -56,6 +63,70 @@ function database() {
  return {sqlite,prepare,batch:async statements=>{sqlite.exec("BEGIN");try{const r=[];for(const s of statements)r.push(await s.run());sqlite.exec("COMMIT");return r;}catch(e){sqlite.exec("ROLLBACK");throw e;}}};
 }
 const stamp="2027-01-01T00:00:00.000Z";
+test("MAD reference conversion uses integer rounding, dated rates and independent country preferences",()=>{
+ assert.equal(suggestedCurrency("MA"),"MAD");assert.equal(suggestedCurrency("FR"),"EUR");
+ assert.equal(suggestedCurrency("US"),"USD");assert.equal(suggestedCurrency("XX"),"MAD");
+ assert.equal(rateScaled("0.091519"),9151900);assert.equal(rateScaled("-1"),null);
+ assert.equal(convertMadMinor(2900,rateScaled("0.091519")),265);
+ assert.equal(convertMadMinor(2900,rateScaled("1")),2900);
+ assert.throws(()=>convertMadMinor(1,0));
+ assert.equal(validRateDate("2020-01-01"),false);
+});
+test("FX refresh persists a complete snapshot, throttles requests and rejects stale rates",async()=>{
+ const db=database(),now=Date.now(),date=new Date(now).toISOString().slice(0,10);
+ let calls=0;
+ const fetcher=async()=>{calls++;return Response.json(currencies.filter(c=>c!=="MAD").map(quote=>({base:"MAD",quote,date,rate:0.1})));};
+ assert.equal(await refreshProRates(db,fetcher,now),true);
+ assert.equal(await refreshProRates(db,fetcher,now),false);assert.equal(calls,1);
+ const prices=await proPrices(db,"EUR",now);assert.equal(prices.products[0].amount_mad_minor,2900);
+ assert.equal(prices.products[0].display_minor,290);
+ assert.equal((await proPrices(db,"EUR",now+8*86400000)).rate,null);
+});
+test("price changes require a Pro administrator with MFA",async()=>{
+ const db=database();seed(db);
+ const invoke=async(id,mfa)=>{const cookie=await proCreateSession(db,{id,session_version:1},mfa);
+ return pricingPost({env:{DB:db},request:new Request("https://tamusni.science/api/pro/pricing",{method:"POST",
+ headers:{Origin:"https://tamusni.science",Cookie:cookie.split(";")[0],"Content-Type":"application/json"},
+ body:JSON.stringify({action:"price",id:"premium-month",amountMadMinor:3000,approval:"validated"})})});};
+ assert.equal((await invoke("a",true)).status,403);
+ db.sqlite.exec("INSERT INTO pro_admins VALUES('a')");
+ assert.equal((await invoke("a",false)).status,403);assert.equal((await invoke("a",true)).status,200);
+ assert.equal(db.sqlite.prepare("SELECT amount_mad_minor FROM pro_price_reference WHERE id='premium-month'").get().amount_mad_minor,3000);
+});
+test("live products derive their immutable EUR price from the approved MAD reference",async()=>{
+ const db=database();seed(db);db.sqlite.exec("INSERT INTO pro_admins VALUES('a')");
+ db.sqlite.prepare("INSERT INTO pro_fx_rates VALUES('MAD','EUR',9151900,?,'test',?)").run(new Date().toISOString().slice(0,10),stamp);
+ const cookie=await proCreateSession(db,{id:"a",session_version:1},true);
+ const call=body=>proPost({env:{DB:db,PRO_LIVE_APPROVED:"true"},params:{action:"admin-product"},
+  request:new Request("https://tamusni.science/api/pro/admin-product",{method:"POST",
+   headers:{Origin:"https://tamusni.science",Cookie:cookie.split(";")[0],"Content-Type":"application/json"},body:JSON.stringify(body)})});
+ const input={service:"premium",label:"Premium",amountMinor:999999,seats:1,durationDays:30,interval:"month",
+  environment:"live",paypalPlanId:"P-TEST",approved:true,referencePriceId:"premium-month"};
+ assert.equal((await call(input)).status,200);
+ const p=db.sqlite.prepare("SELECT * FROM pro_products WHERE reference_price_id='premium-month'").get();
+ assert.equal(p.amount_minor,265);assert.equal(p.reference_mad_minor,2900);assert.equal(p.fx_rate_scaled,9151900);
+ assert.equal((await call({...input,referencePriceId:"premium-year"})).status,400);
+ assert.equal((await call({...input,referencePriceId:"sponsored-range",service:"sponsored",interval:"once"})).status,400);
+});
+test("localized A4 documents paginate and private downloads enforce ownership",async()=>{
+ for(const locale of ["fr","ar","en","es","pt"]){
+  const pdf=await proDocumentPdf({type:"intelligence",locale,reference:"TEST-001",date:stamp,
+   lines:Array(45).fill(locale==="ar"?"تقرير الذكاء الاصطناعي OpenAI":"Évolution scientifique e inovação")});
+  const doc=await PDFDocument.load(pdf);assert.ok(doc.getPageCount()>1);
+  assert.ok(Math.abs(doc.getPage(0).getWidth()-595.28)<1);
+ }
+ const db=database();seed(db);
+ const get=async account=>{const cookie=await proCreateSession(db,{id:account,session_version:1},true);
+  return documentGet({env:{DB:db},request:new Request("https://tamusni.science/api/pro/document?type=order&id=o",{headers:{Cookie:cookie.split(";")[0]}})});};
+ // Identifiers shorter than production UUIDs are rejected.
+ assert.equal((await get("a")).status,404);
+ db.sqlite.exec("UPDATE pro_orders SET id='order-test' WHERE id='o'");
+ const cookie=await proCreateSession(db,{id:"a",session_version:1},true);
+ const response=await documentGet({env:{DB:db},request:new Request("https://tamusni.science/api/pro/document?type=order&id=order-test",{headers:{Cookie:cookie.split(";")[0]}})});
+ assert.equal(response.status,200);assert.equal(response.headers.get("Cache-Control"),"private, no-store");
+ const other=await proCreateSession(db,{id:"b",session_version:1},true);
+ assert.equal((await documentGet({env:{DB:db},request:new Request("https://tamusni.science/api/pro/document?type=order&id=order-test",{headers:{Cookie:other.split(";")[0]}})})).status,404);
+});
 function seed(db) {
  db.sqlite.exec(`INSERT INTO pro_accounts(id,email,name,password_hash,locale,profile_type,verified_at,created_at,updated_at) VALUES
  ('a','a@example.test','A','hash','fr','individual','${stamp}','${stamp}','${stamp}'),
@@ -93,6 +164,7 @@ test("organization management requires membership and MFA",async()=>{
 
 test("quotes require explicit seats, duration and unchanged terms before acceptance",async()=>{
  const db=database();seed(db);db.sqlite.exec("INSERT INTO pro_admins VALUES('a')");
+ db.sqlite.prepare("INSERT INTO pro_fx_rates VALUES('MAD','EUR',10000000,?,'test',?)").run(new Date().toISOString().slice(0,10),stamp);
  db.sqlite.prepare("INSERT INTO pro_requests(id,account_id,organization_id,service,brief,created_at,updated_at) VALUES('q','b','org','campus','test',?,?)").run(stamp,stamp);
  const call=async(account,action,body)=>{
   const cookie=await proCreateSession(db,{id:account,session_version:1},true);
@@ -100,7 +172,7 @@ test("quotes require explicit seats, duration and unchanged terms before accepta
    {method:"POST",headers:{Origin:"https://tamusni.science",Cookie:cookie.split(";")[0],"Content-Type":"application/json"},body:JSON.stringify(body)})});
  };
  assert.equal((await call("a","admin-quote",{id:"q",amountMinor:1000})).status,400);
- assert.equal((await call("a","admin-quote",{id:"q",amountMinor:1000,seats:20,durationDays:90})).status,200);
+ assert.equal((await call("a","admin-quote",{id:"q",amountMadMinor:10000,seats:20,durationDays:90})).status,200);
  assert.equal((await call("b","accept-quote",{id:"q",amountMinor:999,seats:20,durationDays:90})).status,409);
  assert.equal((await call("b","accept-quote",{id:"q",amountMinor:1000,seats:20,durationDays:90})).status,200);
  assert.deepEqual({...db.sqlite.prepare("SELECT seats,duration_days FROM pro_products WHERE quote_id='q'").get()},{seats:20,duration_days:90});

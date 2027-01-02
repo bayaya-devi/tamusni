@@ -1,3 +1,4 @@
+import { proPrices, convertMadMinor } from "../../_lib/pro-fx.js";
 import { proPublicUrl, proCampaignEligible, proSponsored } from "../../_lib/pro-campaign.js";
 import { requireRecentSession } from "../../_lib/auth.js";
 import { proHasService } from "../../_lib/pro-auth.js";
@@ -18,7 +19,7 @@ export async function onRequestGet(c) {
   const action=c.params.action,db=c.env.DB;
   if(action==="sponsored-list")return json({items:await proSponsored(db)});
   if(action==="catalog") {
-    const products=await db.prepare("SELECT id,service,label,amount_minor,currency,seats,duration_days,interval_unit,environment FROM pro_products WHERE enabled=1 AND approved_at IS NOT NULL AND environment='live' AND quote_id IS NULL").all();
+    const products=await db.prepare("SELECT id,service,label,amount_minor,currency,seats,duration_days,interval_unit,environment,reference_price_id,reference_mad_minor FROM pro_products WHERE enabled=1 AND approved_at IS NOT NULL AND environment='live' AND quote_id IS NULL AND reference_price_id IN (SELECT id FROM pro_price_reference WHERE approval='validated')").all();
     let live=false;try{paypalConfig(c.env,"live");live=true;}catch{}
     return json({products:live?products.results:[],live});
   }
@@ -69,7 +70,7 @@ export async function onRequestGet(c) {
       db.prepare("SELECT o.*,m.role FROM pro_organizations o JOIN pro_members m ON m.organization_id=o.id WHERE m.account_id=?").bind(s.id),
       db.prepare("SELECT o.id,o.organization_id,o.status,o.amount_minor,o.currency,o.environment,p.label,p.interval_unit,(SELECT t.provider_id FROM pro_transactions t WHERE t.order_id=o.id AND t.status='paid' ORDER BY t.created_at DESC LIMIT 1) AS receipt_payment FROM pro_orders o JOIN pro_products p ON p.id=o.product_id WHERE o.account_id=? ORDER BY o.created_at DESC LIMIT 100").bind(s.id),
       db.prepare("SELECT e.* FROM pro_entitlements e LEFT JOIN pro_seats t ON t.entitlement_id=e.id AND t.account_id=? AND t.revoked_at IS NULL WHERE (e.organization_id IS NULL AND e.account_id=?) OR t.account_id=?").bind(s.id,s.id,s.id),
-      db.prepare("SELECT id,organization_id,service,status,quote_minor,quote_seats,quote_duration_days,currency,created_at,(SELECT id FROM pro_products p WHERE p.quote_id=pro_requests.id) AS product_id FROM pro_requests WHERE account_id=? ORDER BY created_at DESC LIMIT 100").bind(s.id)
+      db.prepare("SELECT id,organization_id,service,status,quote_minor,quote_mad_minor,quote_seats,quote_duration_days,currency,created_at,(SELECT id FROM pro_products p WHERE p.quote_id=pro_requests.id) AS product_id FROM pro_requests WHERE account_id=? ORDER BY created_at DESC LIMIT 100").bind(s.id)
     ]);
     return json({organizations:orgs.results,orders:orders.results,entitlements:rights.results,requests:requests.results});
   }
@@ -152,7 +153,7 @@ export async function onRequestPost(c) {
       if(b.amountMinor!==q.quote_minor||b.seats!==q.quote_seats||b.durationDays!==q.quote_duration_days)return fail("Le devis a changé. Rechargez-le.",409);
       const productId=id();
       const accepted=await db.batch([
-        db.prepare("INSERT OR IGNORE INTO pro_products(id,service,label,amount_minor,currency,seats,duration_days,interval_unit,environment,quote_id,enabled,approved_at,created_at) SELECT ?,service,?,quote_minor,'EUR',quote_seats,quote_duration_days,'once','live',id,1,?,? FROM pro_requests WHERE id=? AND status='quoted' AND quote_minor=? AND quote_seats=? AND quote_duration_days=?").bind(productId,"Devis "+q.id,stamp,stamp,q.id,q.quote_minor,q.quote_seats,q.quote_duration_days),
+        db.prepare("INSERT OR IGNORE INTO pro_products(id,service,label,amount_minor,currency,seats,duration_days,interval_unit,environment,quote_id,enabled,approved_at,created_at,reference_mad_minor,fx_rate_scaled,fx_rate_date) SELECT ?,service,?,quote_minor,'EUR',quote_seats,quote_duration_days,'once','live',id,1,?,?,quote_mad_minor,quote_fx_scaled,quote_fx_date FROM pro_requests WHERE id=? AND status='quoted' AND quote_minor=? AND quote_seats=? AND quote_duration_days=? AND quote_mad_minor IS NOT NULL").bind(productId,"Devis "+q.id,stamp,stamp,q.id,q.quote_minor,q.quote_seats,q.quote_duration_days),
         db.prepare("UPDATE pro_requests SET status='accepted',updated_at=? WHERE id=? AND status='quoted' AND EXISTS(SELECT 1 FROM pro_products WHERE id=?)").bind(stamp,q.id,productId)]);
       if(!accepted[1].meta?.changes)return fail("Le devis a changé. Rechargez-le.",409);
       await proAudit(db,s.id,action,q.id);return json({ok:true});
@@ -261,18 +262,31 @@ export async function onRequestPost(c) {
         if(!["verified","suspended","pending"].includes(b.status))return fail("Statut invalide.");
         await db.prepare("UPDATE pro_organizations SET verification=? WHERE id=?").bind(b.status,org).run();
       } else if(action==="admin-quote") {
-        if(!Number.isSafeInteger(b.amountMinor)||b.amountMinor<100||!Number.isSafeInteger(b.seats)||b.seats<1||b.seats>100000||
+        if(!Number.isSafeInteger(b.amountMadMinor)||b.amountMadMinor<100||b.amountMadMinor>100000000||!Number.isSafeInteger(b.seats)||b.seats<1||b.seats>100000||
           !Number.isSafeInteger(b.durationDays)||b.durationDays<1||b.durationDays>3650)return fail("Conditions du devis invalides.");
-        const result=await db.prepare("UPDATE pro_requests SET quote_minor=?,quote_seats=?,quote_duration_days=?,status='quoted',updated_at=? WHERE id=? AND status IN ('submitted','quoted')").bind(b.amountMinor,b.seats,b.durationDays,stamp,String(b.id||"")).run();
+        const rate=(await proPrices(db,"EUR")).rate;
+        if(!rate)return fail("Taux EUR indisponible.",503);
+        const amount=convertMadMinor(b.amountMadMinor,rate.rate_scaled);
+        if(amount<100)return fail("Montant de facturation insuffisant.");
+        const result=await db.prepare("UPDATE pro_requests SET quote_minor=?,quote_mad_minor=?,quote_fx_scaled=?,quote_fx_date=?,quote_seats=?,quote_duration_days=?,status='quoted',updated_at=? WHERE id=? AND status IN ('submitted','quoted')").bind(amount,b.amountMadMinor,rate.rate_scaled,rate.rate_date,b.seats,b.durationDays,stamp,String(b.id||"")).run();
         if(!result.meta?.changes)return fail("Demande indisponible.",409);
       } else {
-        if(!services.includes(b.service)||!Number.isSafeInteger(b.amountMinor)||b.amountMinor<100||
+        let reference=null, rate=null, amount=b.amountMinor;
+        if(b.environment==="live") {
+          if(!b.referencePriceId)return fail("Tarif MAD validé requis.");
+          reference=await db.prepare("SELECT * FROM pro_price_reference WHERE id=? AND approval='validated'").bind(String(b.referencePriceId)).first();
+          if(!reference||reference.quote_only||reference.service!==b.service||reference.seats!==b.seats||reference.interval_unit!==b.interval)return fail("Tarif MAD incompatible.");
+          rate=(await proPrices(db,"EUR")).rate;
+          if(!rate)return fail("Taux EUR indisponible.",503);
+          amount=convertMadMinor(reference.amount_mad_minor,rate.rate_scaled);
+        }
+        if(!services.includes(b.service)||!Number.isSafeInteger(amount)||amount<100||
           !Number.isSafeInteger(b.seats)||b.seats<1||!Number.isSafeInteger(b.durationDays)||b.durationDays<1||
           !["once","month","year"].includes(b.interval)||!["sandbox","live"].includes(b.environment)||!cleanText(b.label,120))return fail("Produit invalide.");
         if(b.environment==="live"&&c.env.PRO_LIVE_APPROVED!=="true")return fail("Vente réelle non approuvée.",403);
         if(b.interval!=="once"&&!/^P-[A-Z0-9]+$/.test(String(b.paypalPlanId||"")))return fail("Plan PayPal requis.");
-        await db.prepare("INSERT INTO pro_products(id,service,label,amount_minor,currency,seats,duration_days,interval_unit,environment,paypal_plan_id,enabled,approved_at,created_at) VALUES(?,?,?,?,'EUR',?,?,?,?,?,?,?,?)")
-          .bind(id(),b.service,cleanText(b.label,120),b.amountMinor,b.seats,b.durationDays,b.interval,b.environment,b.paypalPlanId||null,b.approved===true?1:0,b.approved===true?stamp:null,stamp).run();
+        await db.prepare("INSERT INTO pro_products(id,service,label,amount_minor,currency,seats,duration_days,interval_unit,environment,paypal_plan_id,enabled,approved_at,created_at,reference_price_id,reference_mad_minor,fx_rate_scaled,fx_rate_date) VALUES(?,?,?,?,'EUR',?,?,?,?,?,?,?,?,?,?,?,?)")
+          .bind(id(),b.service,cleanText(b.label,120),amount,b.seats,b.durationDays,b.interval,b.environment,b.paypalPlanId||null,b.approved===true?1:0,b.approved===true?stamp:null,stamp,reference?.id||null,reference?.amount_mad_minor||null,rate?.rate_scaled||null,rate?.rate_date||null).run();
       }
       if(action==="admin-quote") {
         const q=await db.prepare("SELECT account_id FROM pro_requests WHERE id=?").bind(String(b.id||"")).first();
@@ -284,6 +298,10 @@ export async function onRequestPost(c) {
       if(!uuid(b.productId)||!uuid(b.nonce))return fail("Commande invalide.");
       const product=await db.prepare("SELECT * FROM pro_products WHERE id=? AND enabled=1 AND approved_at IS NOT NULL").bind(b.productId).first();
       if(!product||product.environment==="sandbox"&&!admin(s))return fail("Offre indisponible.",404);
+      if(product.environment==="live"&&!product.quote_id) {
+        const ref=await db.prepare("SELECT amount_mad_minor FROM pro_price_reference WHERE id=? AND approval='validated'").bind(product.reference_price_id||"").first();
+        if(!ref||ref.amount_mad_minor!==product.reference_mad_minor)return fail("Tarif à actualiser.",409);
+      }
       if(product.quote_id) {
         const quote=await db.prepare("SELECT account_id,organization_id,status FROM pro_requests WHERE id=?").bind(product.quote_id).first();
         if(!quote||quote.account_id!==s.id||quote.status!=="accepted"||(quote.organization_id||"")!==org)return fail("Accès refusé.",403);

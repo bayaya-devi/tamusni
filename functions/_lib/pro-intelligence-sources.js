@@ -3,6 +3,9 @@ export const intelligenceFeeds = Object.freeze([
   {id:"nist-it", publisher:"NIST", url:"https://www.nist.gov/news-events/information%20technology/rss.xml", locale:"en", hosts:["www.nist.gov","nist.gov"]},
   {id:"nist-news", publisher:"NIST", url:"https://www.nist.gov/news-events/news/rss.xml", locale:"en", hosts:["www.nist.gov","nist.gov"]},
   {id:"nasa-science", publisher:"NASA Science", url:"https://science.nasa.gov/feed/", locale:"en", hosts:["science.nasa.gov","www.nasa.gov","nasa.gov"]},
+  {id:"esa-fr", publisher:"ESA", url:"https://www.esa.int/fr/rss/france.rss", locale:"fr", hosts:["www.esa.int"]},
+  {id:"wipo-press", publisher:"OMPI", url:"https://www.wipo.int/pressroom/en/rss.xml", locale:"en", hosts:["www.wipo.int"]},
+  {id:"wipo-publications", publisher:"OMPI", url:"https://www.wipo.int/rss/publications.xml", locale:"en", hosts:["www.wipo.int"]},
   ...["fr","ar","es","pt"].map(locale=>({id:"un-"+locale,publisher:"ONU Info",locale,
     url:"https://news.un.org/feed/subscribe/"+locale+"/news/all/rss.xml",hosts:["news.un.org"]}))
 ]);

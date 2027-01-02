@@ -36,8 +36,9 @@ export async function runProWatches(env) {
     db.prepare("UPDATE pro_watch_configs SET next_at=?,lease_until=NULL WHERE id=? AND lease_until=?").bind(new Date(Date.parse(period)+interval*86400000).toISOString(),w.id,lease)
    ]);
    if(w.notify_email) {
+    const report=await db.prepare("SELECT id FROM pro_reports WHERE config_id=? AND period_key=?").bind(w.id,period).first();
     const owners=(await db.prepare("SELECT account_id FROM pro_members WHERE organization_id=? AND role='owner'").bind(w.organization_id).all()).results;
-    for(const owner of owners)await queueProNotice(env,{accountId:owner.account_id,type:"report",key:w.id+":"+period+":"+owner.account_id}).catch(()=>console.error("pro_notice_queue_failed"));
+    for(const owner of owners)if(report)await queueProNotice(env,{accountId:owner.account_id,type:"report",key:w.id+":"+period+":"+owner.account_id,documentId:report.id}).catch(()=>console.error("pro_notice_queue_failed"));
    }
    completed++;
   } catch {failed++; // Keep the period due; use the lease as a bounded retry delay.

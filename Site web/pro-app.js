@@ -66,21 +66,47 @@
  const local=v=>terms[locale][v]||v;
  const serviceNames={premium:"TAMUSNI Premium",business:"TAMUSNI Business",campus:"TAMUSNI Campus",intelligence:"TAMUSNI Intelligence",advertising:{fr:"Publicité directe",en:"Direct advertising",ar:"الإعلانات المباشرة",es:"Publicidad directa",pt:"Publicidade direta"}[locale],sponsored:{fr:"Article sponsorisé",en:"Sponsored article",ar:"مقال برعاية",es:"Artículo patrocinado",pt:"Artigo patrocinado"}[locale]};
  const quoteLabels={fr:["Montant en centimes EUR","Licences","Durée en jours"],en:["Amount in EUR cents","Licences","Duration in days"],ar:["المبلغ بالسنت الأوروبي","التراخيص","المدة بالأيام"],es:["Importe en céntimos EUR","Licencias","Duración en días"],pt:["Valor em cêntimos EUR","Licenças","Duração em dias"]}[locale];
+ const currencyLabels={fr:["Devise d’affichage","Prix de référence","Proposé · non disponible à l’achat","Facturation","Taux indisponible","Mois","Année","Étudiant"],en:["Display currency","Reference price","Proposed · not available to purchase","Billed in","Rate unavailable","Month","Year","Student"],ar:["عملة العرض","السعر المرجعي","مقترح · غير متاح للشراء","عملة الفوترة","السعر غير متاح","شهر","سنة","طالب"],es:["Moneda de visualización","Precio de referencia","Propuesto · no disponible para compra","Facturación","Tipo no disponible","Mes","Año","Estudiante"],pt:["Moeda de apresentação","Preço de referência","Proposto · indisponível para compra","Faturação","Taxa indisponível","Mês","Ano","Estudante"]}[locale];
+ const money=(n,c)=>new Intl.NumberFormat(locale,{style:"currency",currency:c}).format(n/100);
+ const documentLabel=({fr:"Télécharger le PDF",en:"Download PDF",ar:"تنزيل PDF",es:"Descargar PDF",pt:"Descarregar PDF"})[locale];
+ function documentLink(type,id){const a=node("a",documentLabel);a.href="/api/pro/document?"+new URLSearchParams({type,id,locale});return a;}
+ let displayCurrency=localStorage.getItem("tamusni-pro-currency")||"";
  async function loadCatalog(){
-  const data=await api("catalog");catalog.replaceChildren();
-  for(const p of data.products){const card=node("div");card.className="pro-item";card.append(node("h3",p.label),node("p",serviceNames[p.service]+" · "+new Intl.NumberFormat(locale,{style:"currency",currency:p.currency}).format(p.amount_minor/100)),button(t[49],async()=>{
-   if(!account){authPage("login");message(t[48]);return;}
-   const f=form(t[49],async d=>{const result=await api("checkout",{productId:p.id,organizationId:d.organizationId||"",nonce:crypto.randomUUID()});location.assign(result.approvalUrl);});
-   if(p.service!=="premium")field(f,t[20],"organizationId");submit(f,t[49]);ui.prepend(f);
-  }));catalog.append(card);}
-  if(!data.products.length)catalog.append(node("p",t[17]));
+  const params=displayCurrency?"?currency="+encodeURIComponent(displayCurrency):"";
+  const [data,pricing]=await Promise.all([api("catalog"),api("pricing"+params)]);
+  displayCurrency=pricing.currency;catalog.replaceChildren();
+  const label=node("label",currencyLabels[0]),select=node("select");
+  for(const code of ["MAD","EUR","USD","GBP","CAD","CHF","AED","SAR"]){const option=node("option",code);option.value=code;select.append(option);}
+  select.value=displayCurrency;label.append(select);catalog.append(label);
+  select.onchange=()=>run(async()=>{displayCurrency=select.value;localStorage.setItem("tamusni-pro-currency",displayCurrency);
+   if(account)await api("pricing",{action:"preference",currency:displayCurrency});await loadCatalog();});
+  for(const ref of pricing.products){
+   const card=node("div");card.className="pro-item";
+   const title=serviceNames[ref.service]+(ref.id==="premium-student"?" · "+currencyLabels[7]:ref.seats>1?" · "+ref.seats:"");
+   const referenceRange=money(ref.amount_mad_minor,"MAD")+(ref.max_mad_minor?" – "+money(ref.max_mad_minor,"MAD"):"");
+   card.append(node("h3",title),node("p",currencyLabels[1]+" · "+referenceRange+(ref.interval_unit==="once"?"":" / "+currencyLabels[ref.interval_unit==="month"?5:6])));
+   if(pricing.currency!=="MAD")card.append(node("p",ref.display_minor===null?currencyLabels[4]:"≈ "+money(ref.display_minor,pricing.currency)+(ref.display_max_minor?" – "+money(ref.display_max_minor,pricing.currency):"")));
+   const p=data.products.find(x=>x.reference_price_id===ref.id&&x.reference_mad_minor===ref.amount_mad_minor);
+   if(ref.approval==="proposed")card.append(node("p",currencyLabels[2]));
+   if(ref.quote_only)card.append(button(t[18],()=>{if(!account){authPage("login");message(t[48]);return;}return requestForm(ref.service);}));
+   if(p&&!ref.quote_only){
+    card.append(node("p",currencyLabels[3]+" "+money(p.amount_minor,p.currency)+" / "+currencyLabels[p.interval_unit==="month"?5:6]));
+    card.append(button(t[49],async()=>{
+     if(!account){authPage("login");message(t[48]);return;}
+     const f=form(t[49],async d=>{const result=await api("checkout",{productId:p.id,organizationId:d.organizationId||"",nonce:crypto.randomUUID()});location.assign(result.approvalUrl);});
+     if(p.service!=="premium")field(f,t[20],"organizationId");submit(f,t[49]);ui.prepend(f);
+    }));
+   }
+   catalog.append(card);
+  }
+  if(pricing.rate?.rate_date)catalog.append(node("small","Frankfurter · "+pricing.rate.rate_date));
   const sponsored=await api("sponsored-list");
   for(const item of sponsored.items){const a=node("a",item.title);a.href="/"+locale+"/pro/sponsorise/"+encodeURIComponent(item.id)+"/";const p=node("p");p.append(a);catalog.append(p);}
   catalog.append(button(t[18],()=>{if(!account){authPage("login");message(t[48]);return;}requestForm();}));
  }
- async function requestForm(){
+ async function requestForm(service){
   const f=form(t[18],async d=>{await api("request",d);message(t[27]);f.remove();});
-  field(f,t[16],"service","text",Object.entries(serviceNames));
+  const serviceField=field(f,t[16],"service","text",Object.entries(serviceNames));if(typeof service==="string"&&service in serviceNames)serviceField.value=service;
   const data=await api("dashboard"),orgs=data.organizations.filter(o=>["owner","manager"].includes(o.role));
   const org=field(f,t[20],"organizationId","text",[["","—"],...orgs.map(o=>[o.id,o.name])]);org.required=false;
   const l=node("label",t[19]),v=node("textarea");v.name="brief";v.required=true;v.minLength=30;v.maxLength=5000;l.append(v);f.append(l);submit(f,t[14]);ui.prepend(f);
@@ -132,7 +158,7 @@
    row.append(button("TAMUSNI Intelligence",async()=>{
     const info=await api("reports?organizationId="+encodeURIComponent(o.id));
     const block=node("div");row.append(block);
-    for(const r of info.reports){const data=JSON.parse(r.body),details=node("details");details.append(node("summary",new Intl.DateTimeFormat(locale).format(new Date(r.created_at))));
+    for(const r of info.reports){const data=JSON.parse(r.body),details=node("details");details.append(node("summary",new Intl.DateTimeFormat(locale).format(new Date(r.created_at))),documentLink("intelligence",r.id));
      for(const item of data.matches){const p=node("p");if(/^https:\/\//i.test(item.source)){const source=node("a",item.title);source.href=item.source;source.rel="noopener noreferrer";p.append(source,document.createTextNode(" · "+item.publisher+" · "+item.date.slice(0,10)));}details.append(p);}
      if(!data.matches.length)details.append(node("p",({fr:"Aucun signal correspondant dans les flux disponibles.",en:"No matching signals in available feeds.",ar:"لا توجد نتائج مطابقة في المصادر المتاحة.",es:"No hay resultados coincidentes en las fuentes disponibles.",pt:"Sem resultados nas fontes disponíveis."})[locale]));
      details.append(button(({fr:"Imprimer / enregistrer en PDF",en:"Print / save as PDF",ar:"طباعة / حفظ PDF",es:"Imprimir / guardar PDF",pt:"Imprimir / guardar PDF"})[locale],()=>{
@@ -151,7 +177,7 @@
    }));org.append(row);
   }
   actionForm(org,t[36],[[t[37],"name"],[t[8],"kind","text",[["company",t[10]],["education",t[11]],["institution",t[12]],["advertiser",t[13]]]]],d=>api("organization",d));
-  const orders=section(t[44]);for(const o of data.orders){const r=node("p",o.label+" · "+local(o.status)+" · "+new Intl.NumberFormat(locale,{style:"currency",currency:o.currency}).format(o.amount_minor/100));orders.append(r);if(o.receipt_payment){const link=node("a",({fr:"Télécharger le justificatif PDF",en:"Download PDF receipt",ar:"تنزيل إيصال PDF",es:"Descargar justificante PDF",pt:"Descarregar comprovativo PDF"})[locale]);link.href="/api/pro/receipt?payment="+encodeURIComponent(o.receipt_payment);orders.append(link);}if(o.status==="paid"&&o.interval_unit!=="once")orders.append(button(t[42],async()=>{if(confirm(t[42])){await api("cancel",{orderId:o.id});await dashboard();}}));}
+  const orders=section(t[44]);for(const o of data.orders){const r=node("p",o.label+" · "+local(o.status)+" · "+money(o.amount_minor,o.currency));orders.append(r,documentLink("order",o.id));if(o.receipt_payment)orders.append(documentLink("receipt",o.receipt_payment));if(o.status==="paid"&&o.interval_unit!=="once")orders.append(button(t[42],async()=>{if(confirm(t[42])){await api("cancel",{orderId:o.id});await dashboard();}}));}
   const rights=section(t[46]);for(const x of data.entitlements)rights.append(node("p",(serviceNames[x.service]||x.service)+" · "+local(x.status)+" · "+(x.ends_at?new Intl.DateTimeFormat(locale).format(new Date(x.ends_at)):"")));
   const resourceSection=section(t[31]);
   resourceSection.append(button(t[31],async()=>{const d=await api("resources?locale="+locale);
@@ -174,7 +200,8 @@
   const requests=section(t[45]);for(const x of data.requests){
    const row=node("div");row.append(node("p",(serviceNames[x.service]||x.service)+" · "+local(x.status)));
    if(x.status==="quoted"&&x.quote_seats&&x.quote_duration_days){
-    row.append(node("p",new Intl.NumberFormat(locale,{style:"currency",currency:x.currency}).format(x.quote_minor/100)+" · "+x.quote_seats+" "+quoteLabels[1]+" · "+x.quote_duration_days+" "+quoteLabels[2]));
+    row.append(documentLink("quote",x.id));
+    row.append(node("p",(x.quote_mad_minor?money(x.quote_mad_minor,"MAD")+" · ":"")+money(x.quote_minor,x.currency)+" · "+x.quote_seats+" "+quoteLabels[1]+" · "+x.quote_duration_days+" "+quoteLabels[2]));
     row.append(button(t[25],async()=>{await api("accept-quote",{id:x.id,amountMinor:x.quote_minor,seats:x.quote_seats,durationDays:x.quote_duration_days});await dashboard();}));
    }
    if(x.status==="accepted"&&x.product_id)row.append(button(t[49],async()=>{
@@ -190,7 +217,7 @@
    a.append(button(refundLabel+" · "+order.environment+" · "+tx.provider_id+" · "+(tx.gross_minor/100).toFixed(2)+" EUR",async()=>{
     if(confirm(refundLabel+" · "+order.environment+" · "+(tx.gross_minor/100).toFixed(2)+" EUR ?")){await api("admin-refund",{id:tx.id});message(t[27]);await dashboard();}
    }));}
-  for(const r of d.requests){a.append(node("p",r.id+" · "+r.status));if(["submitted","quoted"].includes(r.status)){const f=form(t[18],async v=>{await api("admin-quote",{id:r.id,amountMinor:Number(v.amount),seats:Number(v.seats),durationDays:Number(v.days)});message(t[27]);});field(f,quoteLabels[0],"amount","number");field(f,quoteLabels[1],"seats","number");field(f,quoteLabels[2],"days","number");submit(f);a.append(f);}}for(const c of d.campaigns){
+  for(const r of d.requests){a.append(node("p",r.id+" · "+r.status));if(["submitted","quoted"].includes(r.status)){const f=form(t[18],async v=>{await api("admin-quote",{id:r.id,amountMadMinor:Number(v.amount),seats:Number(v.seats),durationDays:Number(v.days)});message(t[27]);});field(f,"MAD × 100","amount","number");field(f,quoteLabels[1],"seats","number");field(f,quoteLabels[2],"days","number");submit(f);a.append(f);}}for(const c of d.campaigns){
    const f=form(c.title+" · "+local(c.status),async v=>{await api("admin-campaign",{id:c.id,status:v.status});message(t[27]);});
    f.append(node("p",c.description));field(f,t[8],"status","text",[["approved",t[25]],["suspended",t[35]],["rejected",t[26]]]);submit(f);a.append(f);
   }
@@ -200,11 +227,21 @@
   field(resource,"FR / AR / EN / ES / PT","resourceLocale","text",[["fr","FR"],["ar","AR"],["en","EN"],["es","ES"],["pt","PT"]]);
   const body=node("label",t[31]),text=node("textarea");text.name="body";text.required=true;text.maxLength=12000;body.append(text);resource.append(body);
   field(resource,t[8],"status","text",[["draft",({fr:"Brouillon",en:"Draft",ar:"مسودة",es:"Borrador",pt:"Rascunho"})[locale]],["published",({fr:"Publié",en:"Published",ar:"منشور",es:"Publicado",pt:"Publicado"})[locale]]]);submit(resource);a.append(resource);
+  const referencePrices=(await api("pricing?currency=MAD")).products;
+  const priceSection=node("div");
+  for(const ref of referencePrices){
+   const f=form(ref.id,async v=>{await api("pricing",{action:"price",id:ref.id,amountMadMinor:Number(v.amount),approval:v.approval});message(t[27]);});
+   const amount=field(f,"MAD × 100","amount","number");amount.value=ref.amount_mad_minor;amount.min="100";
+   field(f,"Approval","approval","text",[["proposed","Proposed"],["validated","Validated"],["archived","Archived"]]).value=ref.approval;
+   submit(f);priceSection.append(f);
+  }
+  a.append(priceSection);
   const product=form(t[16],async v=>{
    await api("admin-product",{...v,amountMinor:Number(v.amountMinor),seats:Number(v.seats),durationDays:Number(v.durationDays),approved:v.approved==="on"});
    message(t[27]);
   });
   field(product,t[7],"label");field(product,t[16],"service","text",Object.entries(serviceNames));
+  const reference=field(product,"MAD reference","referencePriceId","text",[["","—"],...referencePrices.filter(r=>r.approval==="validated").map(r=>[r.id,r.id])]);reference.required=false;
   field(product,"EUR × 100","amountMinor","number");field(product,t[32],"seats","number");
   field(product,({fr:"Durée en jours",en:"Duration in days",ar:"المدة بالأيام",es:"Duración en días",pt:"Duração em dias"})[locale],"durationDays","number");
   field(product,t[8],"interval","text",[["once",({fr:"Unique",en:"One-time",ar:"مرة واحدة",es:"Único",pt:"Único"})[locale]],["month","Monthly"],["year","Yearly"]]);
